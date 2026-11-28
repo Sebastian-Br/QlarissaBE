@@ -66,8 +66,8 @@ public class SecurityMappersTests
     public void PubliclyTradedSecurityBase_FromDomainEntity()
     {
 
-        Domain.Securities.ETF domainEntity = new() { Id = 9, Name = "iShares S&P500", 
-            Currency = new() { Id = 1, Name = "United States Dollar", Symbol = "USD" }, 
+        Domain.Securities.ETF domainEntity = new() { Id = 9, Name = "iShares S&P500", ShortName = "iShares",
+            Currency = new() { Id = 1, Name = "United States Dollar", Symbol = "USD" },
             Symbol="ETFSymbol", Price = 666.6, PriceLastUpdatedTime = new(2025,1,1), PriceHistoryLastDataPointDate = new(2024, 12,30),
             PriceHistory = GetSimplePriceHistoryTestData_DomainEntity(),
         };
@@ -75,6 +75,7 @@ public class SecurityMappersTests
         PubliclyTradedSecurityBase dbEntity = PubliclyTradedSecurityBase.FromDomainEntity(domainEntity);
         Assert.Equal(domainEntity.Id, dbEntity.Id);
         Assert.Equal(domainEntity.Name, dbEntity.Name);
+        Assert.Equal(domainEntity.ShortName, dbEntity.ShortName);
         Assert.Equal(domainEntity.Currency.Id, dbEntity.CurrencyId);
         Assert.Equal(domainEntity.Symbol, dbEntity.Symbol);
         Assert.Equal(domainEntity.Price, dbEntity.Price);
@@ -97,7 +98,7 @@ public class SecurityMappersTests
     [Fact]
     public void PubliclyTradedSecurityBase_ToDomainEntity()
     {
-        Infrastructure.DB.Entities.Stock dbEntity = new() { Id = 7, Name = "Microsoft",
+        Infrastructure.DB.Entities.Stock dbEntity = new() { Id = 7, Name = "Microsoft", ShortName = "Microsoft Corp.",
             CurrencyId = 10, Currency = new() { Id = 10, Symbol = "USD", Name = "US Dollar" },
             Symbol = "MSFT", Price = 500, PriceLastUpdatedTime = new(2025, 1, 15), PriceHistoryLastDataPointDate = new(2025, 1, 1),
         };
@@ -108,6 +109,7 @@ public class SecurityMappersTests
 
         Assert.Equal(dbEntity.Id, domainEntity.Id);
         Assert.Equal(dbEntity.Name, domainEntity.Name);
+        Assert.Equal(dbEntity.ShortName, domainEntity.ShortName);
         Assert.Equal(dbEntity.Currency.Id, domainEntity.Currency.Id);
         Assert.Equal(dbEntity.Currency.Symbol, domainEntity.Currency.Symbol);
         Assert.Equal(dbEntity.Currency.Name, domainEntity.Currency.Name);
@@ -127,6 +129,35 @@ public class SecurityMappersTests
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Date, domainEntity.PriceHistory[i].Date);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).SecurityId, domainEntity.Id);
         }
+    }
+
+    [Fact]
+    public void UpdateFromDomainEntity_UpdatesShortName()
+    {
+        var dbEntity = new Infrastructure.DB.Entities.CurrencyPair
+        {
+            Name = "Old Name",
+            ShortName = "Old Short Name",
+            PriceHistoryLastDataPointDate = new DateOnly(2024, 12, 1)
+        };
+        var domainEntity = new Domain.Securities.CurrencyPair
+        {
+            Name = "Updated Name",
+            ShortName = "Updated Short Name",
+            Currency = new Domain.Currency { Id = 1, Symbol = "USD", Name = "US Dollar" },
+            PriceHistory =
+            [
+                new Domain.Securities.MarketData.DailyPrice
+                {
+                    Date = new DateOnly(2024, 12, 2),
+                    Close = 1.0
+                }
+            ]
+        };
+
+        dbEntity.UpdateFromDomainEntity(domainEntity);
+
+        Assert.Equal("Updated Short Name", dbEntity.ShortName);
     }
 
     [Fact]

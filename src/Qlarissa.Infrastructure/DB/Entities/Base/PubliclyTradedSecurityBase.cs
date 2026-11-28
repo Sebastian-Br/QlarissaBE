@@ -90,6 +90,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     {
         var incomingDbEntity = FromDomainEntity(domainEntity);
         Name = incomingDbEntity.Name;
+        ShortName = incomingDbEntity.ShortName;
         ExchangeName = incomingDbEntity.ExchangeName;
         ExchangeShortName = incomingDbEntity.ExchangeShortName;
         Symbol = incomingDbEntity.Symbol;

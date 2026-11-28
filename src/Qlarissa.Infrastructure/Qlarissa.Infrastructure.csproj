@@ -28,10 +28,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Qlarissa.Application\Qlarissa.Application.csproj" />
-    <ProjectReference Include="..\Qlarissa.Domain\Qlarissa.Domain.csproj" />
+	<ProjectReference Include="..\Qlarissa.Application\Qlarissa.Application.csproj" />
+	<ProjectReference Include="..\Qlarissa.Domain\Qlarissa.Domain.csproj" />
   </ItemGroup>
-	
+
+  <ItemGroup>
+	<AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+	  <_Parameter1>Qlarissa.Infrastructure.Tests</_Parameter1>
+	</AssemblyAttribute>
+  </ItemGroup>
+
   <ItemGroup>
 	<Protobuf Include="PyFinance\pricing.proto" GrpcServices="None" />
   </ItemGroup>
