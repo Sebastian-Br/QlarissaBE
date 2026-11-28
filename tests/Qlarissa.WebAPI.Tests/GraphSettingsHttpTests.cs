@@ -33,6 +33,8 @@ public class GraphSettingsHttpTests
             .Returns(Task.CompletedTask);
         settings.Setup(manager => manager.GetGraphSettingAsync("user-1", It.IsAny<Domain.Settings.Graph.GraphDataSource>()))
             .ReturnsAsync((string _, Domain.Settings.Graph.GraphDataSource source) => saved[source]);
+        settings.Setup(manager => manager.GetGraphSettingsAsync("user-1"))
+            .ReturnsAsync(() => saved.Values.ToArray());
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -54,7 +56,7 @@ public class GraphSettingsHttpTests
         foreach (var (body, source) in new[]
         {
             ("""{"asTotalReturn":true,"bounds":{"endDate":"2025-01-01"},"dataSource":0}""", 0),
-            ("""{"dataSource":1,"isSynchronizedWithSecurityGraph":false,"DataSource":1}""", 1)
+            ("""{"dataSource":1,"isSynchronizedWithSecurityGraph":false}""", 1)
         })
         {
             using var response = await client.PutAsync("/api/Settings/AddOrUpdateGraphSetting",
@@ -73,6 +75,17 @@ public class GraphSettingsHttpTests
                 Assert.False(root.GetProperty("isSynchronizedWithSecurityGraph").GetBoolean());
         }
 
+        using var all = await client.GetFromJsonAsync<JsonDocument>("/api/Settings/GetGraphSettings");
+        Assert.Equal(2, all!.RootElement.GetArrayLength());
+        Assert.All(all.RootElement.EnumerateArray(), item =>
+            Assert.Equal(1, item.EnumerateObject().Count(property => property.Name == "dataSource")));
+
+        foreach (var body in new[] { "{}", """{"DataSource":0}""", """{"dataSource":5}""", """{"dataSource":"0"}""" })
+        {
+            using var response = await client.PutAsync("/api/Settings/AddOrUpdateGraphSetting",
+                new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
     }
 
     private sealed class TestAuthenticationHandler(

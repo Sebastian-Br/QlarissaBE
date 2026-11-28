@@ -1,7 +1,12 @@
-﻿namespace Qlarissa.WebAPI.Models.Settings.Graph;
+﻿using System.Text.Json.Serialization;
+
+namespace Qlarissa.WebAPI.Models.Settings.Graph;
 
 public sealed class SecurityGraphSettings : GraphSettingsBase<Domain.Settings.Graph.SecurityGraphSettings>
 {
+    [JsonIgnore]
+    public override Domain.Settings.Graph.GraphDataSource DataSource => Domain.Settings.Graph.GraphDataSource.Security;
+
     public bool AsTotalReturn { get; set; }
 
     public SecurityGraphSettings() { }

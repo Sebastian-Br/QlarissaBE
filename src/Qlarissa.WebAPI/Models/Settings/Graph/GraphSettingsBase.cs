@@ -1,8 +1,15 @@
-﻿namespace Qlarissa.WebAPI.Models.Settings.Graph;
+﻿using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
-public abstract class GraphSettingsBase
+namespace Qlarissa.WebAPI.Models.Settings.Graph;
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "dataSource")]
+[JsonDerivedType(typeof(SecurityGraphSettings), (int)Domain.Settings.Graph.GraphDataSource.Security)]
+[JsonDerivedType(typeof(DividendPayoutGraphSettings), (int)Domain.Settings.Graph.GraphDataSource.DividendPayouts)]
+public class GraphSettingsBase : IValidatableObject
 {
-    public Domain.Settings.Graph.GraphDataSource DataSource { get; set; }
+    [JsonIgnore]
+    public virtual Domain.Settings.Graph.GraphDataSource DataSource => default;
 
     public Domain.Settings.Graph.PlotType PlotType { get; set; }
 
@@ -15,10 +22,17 @@ public abstract class GraphSettingsBase
         _ => throw new NotSupportedException($"Unsupported graph settings type: {domainEntity.GetType().Name}")
     };
 
-    public abstract Domain.Settings.Graph.GraphSettingBase ToDomainEntity();
+    public virtual Domain.Settings.Graph.GraphSettingBase ToDomainEntity() =>
+        throw new InvalidOperationException("Graph settings require a valid data source.");
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (GetType() == typeof(GraphSettingsBase))
+            yield return new ValidationResult("Graph settings require a valid dataSource.", ["dataSource"]);
+    }
 }
 
-public class GraphSettingsBase<TGraphSettings> : GraphSettingsBase where TGraphSettings : Domain.Settings.Graph.GraphSettingBase, new()
+public abstract class GraphSettingsBase<TGraphSettings> : GraphSettingsBase where TGraphSettings : Domain.Settings.Graph.GraphSettingBase, new()
 {
     public override TGraphSettings ToDomainEntity() => new()
     {
@@ -29,7 +43,6 @@ public class GraphSettingsBase<TGraphSettings> : GraphSettingsBase where TGraphS
 
     internal virtual void FromDomainEntity(TGraphSettings domainEntity)
     {
-        DataSource = domainEntity.DataSource;
         PlotType = domainEntity.PlotType;
         Bounds = Bounds.FromDomainEntity(domainEntity.Bounds);
     }

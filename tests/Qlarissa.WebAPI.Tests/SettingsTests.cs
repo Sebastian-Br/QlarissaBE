@@ -22,8 +22,6 @@ public class SettingsTests
 
     [Theory]
     [InlineData("""{"dataSource":0,"plotType":1,"asTotalReturn":true,"bounds":{"endDate":"2025-01-01"}}""")]
-    [InlineData("""{"plotType":1,"asTotalReturn":true,"bounds":{"endDate":"2025-01-01"},"DataSource":0}""")]
-    [InlineData("""{"dataSource":0,"plotType":1,"asTotalReturn":true,"bounds":{"endDate":"2025-01-01"},"DataSource":0}""")]
     [InlineData("""{"plotType":1,"asTotalReturn":true,"bounds":{"endDate":"2025-01-01"},"dataSource":0}""")]
     public void SecurityGraphSettings_DeserializeAndMapThroughBase(string json)
     {
@@ -38,7 +36,6 @@ public class SettingsTests
 
     [Theory]
     [InlineData("""{"dataSource":1,"plotType":1,"isSynchronizedWithSecurityGraph":false,"bounds":{"startDate":"2024-01-01"}}""")]
-    [InlineData("""{"plotType":1,"isSynchronizedWithSecurityGraph":false,"bounds":{"startDate":"2024-01-01"},"DataSource":1}""")]
     [InlineData("""{"plotType":1,"isSynchronizedWithSecurityGraph":false,"bounds":{"startDate":"2024-01-01"},"dataSource":1}""")]
     public void DividendGraphSettings_DeserializeAndMapThroughBase(string json)
     {
@@ -71,10 +68,8 @@ public class SettingsTests
     }
 
     [Theory]
-    [InlineData("{}")]
     [InlineData("""{"dataSource":5}""")]
     [InlineData("""{"dataSource":"0"}""")]
-    [InlineData("""{"dataSource":0,"DataSource":1}""")]
     public void GraphSettings_RejectsInvalidDiscriminators(string json)
     {
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<GraphSettingsBase>(json, ApiJsonOptions));
@@ -119,7 +114,6 @@ public class SettingsTests
     {
         var apiModel = new DividendPayoutGraphSettings
         {
-            DataSource = Domain.Settings.Graph.GraphDataSource.DividendPayouts,
             IsSynchronizedWithSecurityGraph = false,
             Bounds = new Models.Settings.Bounds { StartDate = new DateOnly(2024, 1, 1) }
         };
@@ -155,7 +149,6 @@ public class SettingsTests
     {
         var apiModel = new SecurityGraphSettings
         {
-            DataSource = Domain.Settings.Graph.GraphDataSource.Security,
             AsTotalReturn = true,
             Bounds = new Models.Settings.Bounds { EndDate = new DateOnly(2025, 1, 1) }
         };

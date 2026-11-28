@@ -27,7 +27,6 @@ public class Program
     public static void ConfigureGraphSettingsJson(JsonSerializerOptions options)
     {
         options.AllowOutOfOrderMetadataProperties = true;
-        options.Converters.Add(new Models.Settings.Graph.GraphSettingsJsonConverter());
     }
 
     private static void AddDisplaySettingsRateLimiter(IServiceCollection services)

@@ -26,7 +26,7 @@ public sealed class SettingsController(
     {
         var user = await _userManager.GetAsync(User);
         var graphSettings = await _settingsManager.GetGraphSettingsAsync(user.Value.Id);
-        return Ok(graphSettings.Select(GraphSettingsBase.FromDomainEntity));
+        return graphSettings.Select(GraphSettingsBase.FromDomainEntity).ToArray();
     }
 
     [HttpGet]
@@ -37,7 +37,7 @@ public sealed class SettingsController(
         var graphSettings = await _settingsManager.GetGraphSettingAsync(
             user.Value.Id,
             graphSetting);
-        return Ok(GraphSettingsBase.FromDomainEntity(graphSettings));
+        return GraphSettingsBase.FromDomainEntity(graphSettings);
     }
 
     [HttpPut]
