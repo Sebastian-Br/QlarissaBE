@@ -4,16 +4,15 @@ public sealed class SecurityGraphSettings : GraphSettingsBase<Domain.Settings.Gr
 {
     public bool AsTotalReturn { get; set; }
 
-    public SecurityGraphSettings(Domain.Settings.Graph.SecurityGraphSettings? domainEntity = null)
-    {
-        if (domainEntity == null)
-            return;
+    public SecurityGraphSettings() { }
 
+    public SecurityGraphSettings(Domain.Settings.Graph.SecurityGraphSettings domainEntity)
+    {
         FromDomainEntity(domainEntity);
         AsTotalReturn = domainEntity.AsTotalReturn;
     }
 
-    public new Domain.Settings.Graph.SecurityGraphSettings ToDomainEntity()
+    public override Domain.Settings.Graph.SecurityGraphSettings ToDomainEntity()
     {
         var domainEntity = base.ToDomainEntity();
         domainEntity.AsTotalReturn = AsTotalReturn;

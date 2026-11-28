@@ -63,7 +63,7 @@ public sealed class SettingsTests
     [Fact]
     public void DividendPayoutGraph_ToDomainEntity()
     {
-        var dbEntity = new DividendPayoutGraphSettings
+        GraphSettingsBase dbEntity = new DividendPayoutGraphSettings
         {
             UserId = "user-789",
             DataSource = Domain.Settings.Graph.GraphDataSource.DividendPayouts,
@@ -71,11 +71,11 @@ public sealed class SettingsTests
             Bounds = new Infrastructure.DB.Entities.Settings.Bounds { EndDate = new DateOnly(2024, 1, 1) }
         };
 
-        var domainEntity = dbEntity.ToDomainEntity();
+        var domainEntity = Assert.IsType<Domain.Settings.Graph.DividendPayoutGraphSettings>(dbEntity.ToDomainEntity());
 
         Assert.NotNull(domainEntity);
         Assert.Equal(dbEntity.DataSource, domainEntity.DataSource);
-        Assert.Equal(dbEntity.IsSynchronizedWithSecurityGraph, domainEntity.IsSynchronizedWithSecurityGraph);
+        Assert.False(domainEntity.IsSynchronizedWithSecurityGraph);
         Assert.Equal(dbEntity.Bounds?.EndDate, domainEntity.Bounds?.EndDate);
     }
 

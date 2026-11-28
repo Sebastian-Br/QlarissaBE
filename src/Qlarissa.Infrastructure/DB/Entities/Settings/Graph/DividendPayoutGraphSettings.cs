@@ -18,7 +18,7 @@ public class DividendPayoutGraphSettings : GraphSettingsBase<Domain.Settings.Gra
         IsSynchronizedWithSecurityGraph = domainEntity.IsSynchronizedWithSecurityGraph;
     }
 
-    public new Domain.Settings.Graph.DividendPayoutGraphSettings ToDomainEntity()
+    public override Domain.Settings.Graph.DividendPayoutGraphSettings ToDomainEntity()
     {
         var domainEntity = base.ToDomainEntity();
         domainEntity.IsSynchronizedWithSecurityGraph = IsSynchronizedWithSecurityGraph;

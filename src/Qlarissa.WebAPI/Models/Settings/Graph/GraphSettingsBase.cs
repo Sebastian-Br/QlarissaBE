@@ -1,10 +1,5 @@
-﻿using System.Text.Json.Serialization;
+﻿namespace Qlarissa.WebAPI.Models.Settings.Graph;
 
-namespace Qlarissa.WebAPI.Models.Settings.Graph;
-
-[JsonPolymorphic(TypeDiscriminatorPropertyName = "DataSource")]
-[JsonDerivedType(typeof(SecurityGraphSettings), (int)Domain.Settings.Graph.GraphDataSource.Security)]
-[JsonDerivedType(typeof(DividendPayoutGraphSettings), (int)Domain.Settings.Graph.GraphDataSource.DividendPayouts)]
 public abstract class GraphSettingsBase
 {
     public Domain.Settings.Graph.GraphDataSource DataSource { get; set; }

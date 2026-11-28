@@ -14,6 +14,7 @@ using Qlarissa.Infrastructure.PyFinance.Options;
 using Qlarissa.WebAPI.LivePrices;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -22,6 +23,12 @@ namespace Qlarissa.WebAPI;
 public class Program
 {
     private const string LivePriceHubPath = "/hubs/live-prices";
+
+    public static void ConfigureGraphSettingsJson(JsonSerializerOptions options)
+    {
+        options.AllowOutOfOrderMetadataProperties = true;
+        options.Converters.Add(new Models.Settings.Graph.GraphSettingsJsonConverter());
+    }
 
     private static void AddDisplaySettingsRateLimiter(IServiceCollection services)
     {
@@ -168,7 +175,8 @@ public class Program
 
         builder.Services.AddScoped<Application.Interfaces.ExternalAPI.IMarketDataClient, PyFinanceClient>();
 
-        builder.Services.AddControllers();
+        builder.Services.AddControllers()
+            .AddJsonOptions(options => ConfigureGraphSettingsJson(options.JsonSerializerOptions));
         // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         builder.Services.AddOpenApi();
         builder.Services.AddEndpointsApiExplorer();
