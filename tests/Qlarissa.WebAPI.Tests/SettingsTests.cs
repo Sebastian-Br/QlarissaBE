@@ -150,6 +150,7 @@ public class SettingsTests
         var apiModel = new SecurityGraphSettings
         {
             AsTotalReturn = true,
+            TotalReturnBaseValue = 250,
             Bounds = new Models.Settings.Bounds { EndDate = new DateOnly(2025, 1, 1) }
         };
 
@@ -157,6 +158,7 @@ public class SettingsTests
 
         Assert.Equal(apiModel.DataSource, domainEntity.DataSource);
         Assert.Equal(apiModel.AsTotalReturn, domainEntity.AsTotalReturn);
+        Assert.Equal(250, domainEntity.TotalReturnBaseValue);
         Assert.Equal(apiModel.Bounds?.EndDate, domainEntity.Bounds?.EndDate);
     }
 
@@ -168,6 +170,7 @@ public class SettingsTests
             Id = 5,
             DataSource = Domain.Settings.Graph.GraphDataSource.Security,
             AsTotalReturn = true,
+            TotalReturnBaseValue = 250,
             Bounds = new Domain.Settings.Bounds { EndDate = new DateOnly(2025, 1, 1) }
         };
 
@@ -176,6 +179,7 @@ public class SettingsTests
         Assert.NotNull(apiModel);
         Assert.Equal(domainEntity.DataSource, apiModel.DataSource);
         Assert.Equal(domainEntity.AsTotalReturn, apiModel.AsTotalReturn);
+        Assert.Equal(250, apiModel.TotalReturnBaseValue);
         Assert.Equal(domainEntity.Bounds?.EndDate, apiModel.Bounds?.EndDate);
     }
 }

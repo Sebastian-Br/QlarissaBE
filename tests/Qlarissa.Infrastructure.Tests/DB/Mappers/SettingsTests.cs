@@ -1,4 +1,4 @@
-﻿
+
 using Qlarissa.Infrastructure.DB.Entities.Settings.Graph;
 
 namespace Qlarissa.Infrastructure.Tests.DB.Mappers;
@@ -29,6 +29,7 @@ public sealed class SettingsTests
             UserId = "user-123",
             DataSource = Domain.Settings.Graph.GraphDataSource.Security,
             AsTotalReturn = true,
+            TotalReturnBaseValue = 250,
             Bounds = new Infrastructure.DB.Entities.Settings.Bounds { StartDate = new DateOnly(2024, 1, 1) }
         };
 
@@ -37,6 +38,7 @@ public sealed class SettingsTests
         Assert.NotNull(domainEntity);
         Assert.Equal(dbEntity.DataSource, domainEntity.DataSource);
         Assert.Equal(dbEntity.AsTotalReturn, domainEntity.AsTotalReturn);
+        Assert.Equal(dbEntity.TotalReturnBaseValue, domainEntity.TotalReturnBaseValue);
         Assert.Equal(dbEntity.Bounds?.StartDate, domainEntity.Bounds?.StartDate);
     }
 
@@ -48,6 +50,7 @@ public sealed class SettingsTests
             Id = 6,
             DataSource = Domain.Settings.Graph.GraphDataSource.Security,
             AsTotalReturn = true,
+            TotalReturnBaseValue = 250,
             Bounds = new Domain.Settings.Bounds { StartDate = new DateOnly(2024, 1, 1) }
         };
 
@@ -57,6 +60,7 @@ public sealed class SettingsTests
         Assert.Equal("user-456", dbEntity.UserId);
         Assert.Equal(domainEntity.DataSource, dbEntity.DataSource);
         Assert.Equal(domainEntity.AsTotalReturn, dbEntity.AsTotalReturn);
+        Assert.Equal(domainEntity.TotalReturnBaseValue, dbEntity.TotalReturnBaseValue);
         Assert.Equal(domainEntity.Bounds?.StartDate, dbEntity.Bounds?.StartDate);
     }
 

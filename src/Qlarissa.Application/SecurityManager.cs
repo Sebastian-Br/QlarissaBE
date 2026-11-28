@@ -1,4 +1,4 @@
-﻿using FluentResults;
+using FluentResults;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
@@ -25,19 +25,32 @@ public sealed class SecurityManager(
     public async Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken)
     {
         var security = await _securityRepository.GetSecurityFromCacheAsync(id, cancellationToken);
+        if (security is null)
+            return null;
+
+        var asTotalReturn = settings?.AsTotalReturn == true;
+        if (asTotalReturn && (!double.IsFinite(settings!.TotalReturnBaseValue) || settings.TotalReturnBaseValue <= 0))
+            throw new ArgumentOutOfRangeException(nameof(settings), "TotalReturnBaseValue must be a finite number greater than 0.");
+
         var bounds = settings?.Bounds;
-        if (security is null || bounds is null || (bounds.StartDate is null && bounds.EndDate is null))
+        var hasBounds = bounds is not null && (bounds.StartDate is not null || bounds.EndDate is not null);
+        if (!asTotalReturn && !hasBounds)
             return security;
 
-        var history = security.PriceHistory
-            .Where(point => (bounds.StartDate is null || point.Date >= bounds.StartDate.Value)
-                && (bounds.EndDate is null || point.Date <= bounds.EndDate.Value))
-            .ToArray();
+        var history = hasBounds
+            ? security.PriceHistory
+                .Where(point => (bounds!.StartDate is null || point.Date >= bounds.StartDate.Value)
+                    && (bounds.EndDate is null || point.Date <= bounds.EndDate.Value))
+                .ToArray()
+            : security.PriceHistory;
 
-        // Must return a new instance of the security with the filtered price history, otherwise the cached security will be modified.
-        return security.WithPriceHistory(history);
+        // Must return a new instance of the security, otherwise the cached security will be modified.
+        if (!asTotalReturn)
+            return security.WithPriceHistory(history);
+
+        var totalReturns = TotalReturnCalculator.Calculate(history, TotalReturnCalculator.GetPayouts(security), settings!.TotalReturnBaseValue);
+        return security.WithPriceHistory([], totalReturns);
     }
-
     public async Task<Result<string>> AddSecurityAsync(string securityTickerSymbol, CancellationToken cancellationToken)
     {
         if (await _securityRepository.SecurityExistsAsync(securityTickerSymbol))
