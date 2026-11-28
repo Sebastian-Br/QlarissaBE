@@ -45,7 +45,7 @@ public class SecurityManagerTests
         Assert.Equal("isin", result.ISIN);
         var unfiltered = await manager.GetSecurityAsync(42, null, CancellationToken.None);
         Assert.Same(security, unfiltered);
-        Assert.Equal(new[] { 3, 1, 5, 2, 4 }, unfiltered!.PriceHistory.Select(point => point.Date.Day));
+        Assert.Equal([3, 1, 5, 2, 4], unfiltered!.PriceHistory.Select(point => point.Date.Day));
     }
 
     [Fact]
