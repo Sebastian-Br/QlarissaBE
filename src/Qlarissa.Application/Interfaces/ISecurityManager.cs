@@ -1,11 +1,12 @@
 ﻿using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
+using Qlarissa.Domain.Settings.Graph;
 
 namespace Qlarissa.Application.Interfaces;
 
 public interface ISecurityManager
 {
-    public Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, CancellationToken cancellationToken);
+    public Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken);
 
     /// <summary>
     /// Adds a security from an external API to the database. The currency of that security must already exist.

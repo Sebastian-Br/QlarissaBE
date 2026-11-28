@@ -4,6 +4,7 @@ using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
 using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
+using Qlarissa.Domain.Settings.Graph;
 
 namespace Qlarissa.Application;
 
@@ -21,8 +22,21 @@ public sealed class SecurityManager(
 
     readonly ILivePriceService _livePriceService = livePriceService ?? throw new ArgumentNullException(nameof(livePriceService));
 
-    public Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, CancellationToken cancellationToken)
-        => _securityRepository.GetSecurityFromCacheAsync(id, cancellationToken);
+    public async Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken)
+    {
+        var security = await _securityRepository.GetSecurityFromCacheAsync(id, cancellationToken);
+        var bounds = settings?.Bounds;
+        if (security is null || bounds is null || (bounds.StartDate is null && bounds.EndDate is null))
+            return security;
+
+        var history = security.PriceHistory
+            .Where(point => (bounds.StartDate is null || point.Date >= bounds.StartDate.Value)
+                && (bounds.EndDate is null || point.Date <= bounds.EndDate.Value))
+            .ToArray();
+
+        // Must return a new instance of the security with the filtered price history, otherwise the cached security will be modified.
+        return security.WithPriceHistory(history);
+    }
 
     public async Task<Result<string>> AddSecurityAsync(string securityTickerSymbol, CancellationToken cancellationToken)
     {

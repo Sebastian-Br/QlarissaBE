@@ -1,0 +1,97 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using FluentResults;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
+using Qlarissa.Application;
+using Qlarissa.Application.Interfaces;
+using Qlarissa.Application.Interfaces.ExternalAPI;
+using Qlarissa.Application.Repositories;
+using Qlarissa.Domain.Securities;
+using Qlarissa.Domain.Securities.MarketData;
+using Qlarissa.Domain.Settings;
+using Qlarissa.Domain.Settings.Graph;
+using Qlarissa.WebAPI.Controllers;
+using System.Text.Json;
+
+namespace Qlarissa.WebAPI.Tests;
+
+public class SecurityGetHttpTests
+{
+    [Fact]
+    public async Task Get_UsesStoredOrQuerySettingsAndDoesNotMutateCachedSecurity()
+    {
+        var users = new Mock<IQlarissaUserManager>();
+        users.Setup(manager => manager.GetAsync(It.IsAny<ClaimsPrincipal>()))
+            .ReturnsAsync(Result.Ok(new Domain.QlarissaUser { Id = "user-1" }));
+        var settings = new Mock<ISettingsManager>();
+        settings.Setup(manager => manager.GetGraphSettingAsync("user-1", GraphDataSource.Security))
+            .ReturnsAsync(new SecurityGraphSettings { Bounds = new Bounds { EndDate = new DateOnly(2025, 1, 2) } });
+        var security = new Stock
+        {
+            Id = 42,
+            Currency = new Domain.Currency(),
+            PriceHistory = new[] { 3, 1, 2 }.Select(day => new DailyPrice { Date = new DateOnly(2025, 1, day) }).ToArray()
+        };
+        var repository = new Mock<ISecurityRepository>();
+        repository.Setup(repo => repo.GetSecurityFromCacheAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(security);
+        var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>());
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton(users.Object);
+        builder.Services.AddSingleton(settings.Object);
+        builder.Services.AddSingleton<ISecurityManager>(manager);
+        builder.Services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
+        builder.Services.AddControllers().AddApplicationPart(typeof(SecurityController).Assembly)
+            .AddJsonOptions(options => Program.ConfigureGraphSettingsJson(options.JsonSerializerOptions));
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.MapControllers();
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var client = new HttpClient { BaseAddress = new Uri(address) };
+
+        using var stored = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42");
+        Assert.Equal(new[] { "2025-01-01", "2025-01-02" }, Dates(stored!));
+        settings.Verify(manager => manager.GetGraphSettingAsync("user-1", GraphDataSource.Security), Times.Once);
+
+        using var overridden = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&SecurityGraphSettings.Bounds.StartDate=2025-01-02&SecurityGraphSettings.Bounds.EndDate=2025-01-03");
+        Assert.Equal(new[] { "2025-01-03", "2025-01-02" }, Dates(overridden!));
+        using var unbounded = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&SecurityGraphSettings.AsTotalReturn=true");
+        Assert.Equal(new[] { "2025-01-03", "2025-01-01", "2025-01-02" }, Dates(unbounded!));
+        settings.Verify(manager => manager.GetGraphSettingAsync(It.IsAny<string>(), It.IsAny<GraphDataSource>()), Times.Once);
+        users.Verify(manager => manager.GetAsync(It.IsAny<ClaimsPrincipal>()), Times.Once);
+        Assert.Equal(new[] { 3, 1, 2 }, security.PriceHistory.Select(point => point.Date.Day));
+
+        using var missing = await client.GetAsync("/api/Security/Get?id=99&SecurityGraphSettings.AsTotalReturn=true");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using var invalid = await client.GetAsync("/api/Security/Get?id=42&SecurityGraphSettings.Bounds.StartDate=not-a-date");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    private static string?[] Dates(JsonDocument document) => document.RootElement.GetProperty("priceHistory")
+        .EnumerateArray().Select(point => point.GetProperty("date").GetString()).ToArray();
+
+    private sealed class TestAuthenticationHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user-1")], Scheme.Name));
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+        }
+    }
+}

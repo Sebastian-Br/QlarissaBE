@@ -15,6 +15,14 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
 
     public IReadOnlyList<DailyPrice> PriceHistory {  get; set; } = [];
 
+    /// <summary>Returns a shallow copy with a different price history; other referenced data remains shared. Used to ensure the cached security is not modified.</summary>
+    public PubliclyTradedSecurityBase WithPriceHistory(IReadOnlyList<DailyPrice> priceHistory)
+    {
+        var copy = (PubliclyTradedSecurityBase)MemberwiseClone();
+        copy.PriceHistory = priceHistory;
+        return copy;
+    }
+
     /// <summary>
     /// The current market price.
     /// </summary>
