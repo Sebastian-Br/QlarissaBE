@@ -22,8 +22,8 @@ public sealed class Stock : PubliclyTradedSecurityBase
     {
         Stock stock = new();
         FromDomainEntity(domainEntity, stock);
-        stock.DividendPayouts = domainEntity.DividendPayouts.Select(x => DividendPayout.FromDomainEntity(x, domainEntity)).ToList();
-        stock.Splits = domainEntity.Splits.Select(x => Split.FromDomainEntity(x, domainEntity)).ToList();
+        stock.DividendPayouts = domainEntity.DividendPayouts.OrderBy(x => x.PayoutDate).Select(x => DividendPayout.FromDomainEntity(x, domainEntity)).ToList();
+        stock.Splits = domainEntity.Splits.OrderBy(x => x.Date).Select(x => Split.FromDomainEntity(x, domainEntity)).ToList();
         stock.ISIN = domainEntity.ISIN;
         stock.InvestorRelationsURL = domainEntity.InvestorRelationsURL;
         stock.BusinessSummary = domainEntity.BusinessSummary;
@@ -38,6 +38,7 @@ public sealed class Stock : PubliclyTradedSecurityBase
     {
         Domain.Securities.Stock domainEntity = new();
         ToDomainEntity(domainEntity, this);
+        // payouts and splits sorted by repository/database
         domainEntity.DividendPayouts = DividendPayouts.Select(DividendPayout.ToDomainEntity).ToList();
         domainEntity.Splits = Splits.Select(Split.ToDomainEntity).ToList();
         domainEntity.ISIN = ISIN;
@@ -72,6 +73,11 @@ public sealed class Stock : PubliclyTradedSecurityBase
                 }
                 else
                 {
+                    if (incomingPrice.Date <= PriceHistoryLastDataPointDate)
+                    {
+                        throw new InvalidOperationException($"Incoming price history for Stock {Name} contains an entry for {incomingPrice.Date:yyyy-MM-dd}, attempting to insert entries before or at {PriceHistoryLastDataPointDate:yyyy-MM-dd}.");
+                    }
+
                     PriceHistory.Add(incomingPrice);
                 }
             }
@@ -85,11 +91,17 @@ public sealed class Stock : PubliclyTradedSecurityBase
                 }
                 else
                 {
+                    if (incomingPayout.PayoutDate <= PriceHistoryLastDataPointDate)
+                    {
+                        throw new InvalidOperationException($"Incoming dividend history for Stock {Name} contains an entry for {incomingPayout.PayoutDate:yyyy-MM-dd}, attempting to insert entries before or at {PriceHistoryLastDataPointDate:yyyy-MM-dd}.");
+                    }
+
                     DividendPayouts.Add(incomingPayout);
                 }
             }
 
-            var newSplits = incomingDbEntity.Splits.Where(split => split.Date > Splits.Last().Date);
+            // history and splits are updated at the same time, we can trust that no new splits occur before PriceHistoryLastDataPointDate
+            var newSplits = incomingDbEntity.Splits.Where(split => split.Date > PriceHistoryLastDataPointDate);
             foreach (var newSplit in newSplits)
             {
                 Splits.Add(newSplit);
@@ -97,9 +109,10 @@ public sealed class Stock : PubliclyTradedSecurityBase
         }
         else // No new splits - just add new data instead of updating existing history.
         {
+            // collections are ordered by repository, it suffices to check the first element
             if (incomingDbEntity.PriceHistory.FirstOrDefault()?.Date <= PriceHistoryLastDataPointDate
-                || incomingDbEntity.DividendPayouts.FirstOrDefault()?.PayoutDate <= DividendPayouts.LastOrDefault()?.PayoutDate
-                || incomingDbEntity.Splits.FirstOrDefault()?.Date <= Splits.LastOrDefault()?.Date)
+                || incomingDbEntity.DividendPayouts.FirstOrDefault()?.PayoutDate <= PriceHistoryLastDataPointDate
+                || incomingDbEntity.Splits.FirstOrDefault()?.Date <= PriceHistoryLastDataPointDate)
             {
                 // We expect only new data to be present in the incoming entity.
                 throw new InvalidOperationException("Incoming history is attempting to update existing entries, but no new splits have occurred.");
@@ -107,7 +120,7 @@ public sealed class Stock : PubliclyTradedSecurityBase
 
             foreach (var price in incomingDbEntity.PriceHistory)
             {
-                PriceHistory.Add(price); // We can trust the incoming price history to be in chronological order. It is ordered by the IMarketDataClient.
+                PriceHistory.Add(price);
             }
 
             foreach (var dividend in incomingDbEntity.DividendPayouts)

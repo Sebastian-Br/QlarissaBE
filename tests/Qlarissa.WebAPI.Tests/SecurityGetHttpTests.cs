@@ -40,10 +40,13 @@ public class SecurityGetHttpTests
         {
             Id = 42,
             Currency = new Domain.Currency(),
-            PriceHistory = new[] { 3, 1, 2 }.Select(day => new DailyPrice { Date = new DateOnly(2025, 1, day), Average = 10 + day }).ToArray()
+            PriceHistory = new[] { 1, 2, 3 }.Select(day => new DailyPrice { Date = new DateOnly(2025, 1, day), Average = 10 + day }).ToArray()
         };
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityFromCacheAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(security);
+        var totalReturnCached = new Stock { Id = 42, Currency = security.Currency, PriceHistory = [] };
+        totalReturnCached.PriceHistoryAsTotalReturns = TotalReturnCalculator.CalculateWithBase100(security);
+        repository.Setup(repo => repo.GetSecurityAsTotalReturnFromCacheAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(totalReturnCached);
         var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>());
 
         var builder = WebApplication.CreateBuilder();
@@ -67,12 +70,12 @@ public class SecurityGetHttpTests
         settings.Verify(manager => manager.GetGraphSettingAsync("user-1", GraphDataSource.Security), Times.Once);
 
         using var overridden = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&startDate=2025-01-02&endDate=2025-01-03");
-        Assert.Equal(new[] { "2025-01-03", "2025-01-02" }, Dates(overridden!));
+        Assert.Equal(new[] { "2025-01-02", "2025-01-03" }, Dates(overridden!));
         using var unbounded = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&totalReturnBaseValue=100");
-        Assert.Equal(new[] { "2025-01-03", "2025-01-01", "2025-01-02" }, Dates(unbounded!));
+        Assert.Equal(new[] { "2025-01-01", "2025-01-02", "2025-01-03" }, Dates(unbounded!));
         settings.Verify(manager => manager.GetGraphSettingAsync(It.IsAny<string>(), It.IsAny<GraphDataSource>()), Times.Once);
         users.Verify(manager => manager.GetAsync(It.IsAny<ClaimsPrincipal>()), Times.Once);
-        Assert.Equal(new[] { 3, 1, 2 }, security.PriceHistory.Select(point => point.Date.Day));
+        Assert.Equal(new[] { 1, 2, 3 }, security.PriceHistory.Select(point => point.Date.Day));
 
         using var totalReturn = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&asTotalReturn=true&totalReturnBaseValue=200");
         Assert.Empty(totalReturn!.RootElement.GetProperty("priceHistory").EnumerateArray());
@@ -82,6 +85,7 @@ public class SecurityGetHttpTests
         Assert.True(points[0].TryGetProperty("average", out _));
         Assert.False(points[0].TryGetProperty("open", out _));
         Assert.Empty(security.PriceHistoryAsTotalReturns);
+        Assert.Equal(100, totalReturnCached.PriceHistoryAsTotalReturns[0].Value);
         Assert.Equal(3, security.PriceHistory.Count);
         foreach (var badBase in new[] { "0", "-5", "NaN", "Infinity" })
         {
@@ -90,7 +94,7 @@ public class SecurityGetHttpTests
         }
 
         using var onlyStart = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&startDate=2025-01-02");
-        Assert.Equal(new[] { "2025-01-03", "2025-01-02" }, Dates(onlyStart!));
+        Assert.Equal(new[] { "2025-01-02", "2025-01-03" }, Dates(onlyStart!));
         using var onlyEnd = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&endDate=2025-01-01");
         Assert.Equal(new[] { "2025-01-01" }, Dates(onlyEnd!));
         using var emptyBound = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&startDate=&asTotalReturn=false");

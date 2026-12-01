@@ -54,6 +54,7 @@ public class SplitConfiguration : IEntityTypeConfiguration<Split>
             .HasForeignKey(dp => dp.SecurityId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasIndex(s => s.SecurityId);
+        // For including splits and sorting them
+        builder.HasIndex(s => new { s.SecurityId, s.Date }).IsUnique();
     }
 }

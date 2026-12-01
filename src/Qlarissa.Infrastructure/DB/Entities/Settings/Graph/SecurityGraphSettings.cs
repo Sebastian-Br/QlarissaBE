@@ -17,6 +17,12 @@ public sealed class SecurityGraphSettings : GraphSettingsBase<Domain.Settings.Gr
 
         FromDomainEntity(domainEntity, userId);
         AsTotalReturn = domainEntity.AsTotalReturn;
+
+        if (domainEntity.TotalReturnBaseValue < 0 || !double.IsFinite(domainEntity.TotalReturnBaseValue))
+        {
+            throw new ArgumentOutOfRangeException(nameof(domainEntity.TotalReturnBaseValue));
+        }
+
         TotalReturnBaseValue = domainEntity.TotalReturnBaseValue;
     }
 
