@@ -31,10 +31,9 @@ public class GraphSettingsHttpTests
         settings.Setup(manager => manager.AddOrUpdateGraphSettingAsync("user-1", It.IsAny<Domain.Settings.Graph.GraphSettingBase>()))
             .Callback<string, Domain.Settings.Graph.GraphSettingBase>((_, setting) => saved[setting.DataSource] = setting)
             .Returns(Task.CompletedTask);
-        settings.Setup(manager => manager.GetGraphSettingAsync("user-1", It.IsAny<Domain.Settings.Graph.GraphDataSource>()))
-            .ReturnsAsync((string _, Domain.Settings.Graph.GraphDataSource source) => saved[source]);
-        settings.Setup(manager => manager.GetGraphSettingsAsync("user-1"))
-            .ReturnsAsync(() => saved.Values.ToArray());
+        settings.Setup(manager => manager.GetGraphSettingsAsync("user-1", It.IsAny<IReadOnlyCollection<Domain.Settings.Graph.GraphDataSource>>()))
+            .ReturnsAsync((string _, IReadOnlyCollection<Domain.Settings.Graph.GraphDataSource> sources) =>
+                (IReadOnlyList<Domain.Settings.Graph.GraphSettingBase>)saved.Values.Where(setting => sources.Contains(setting.DataSource)).ToArray());
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -62,8 +61,9 @@ public class GraphSettingsHttpTests
             using var response = await client.PutAsync("/api/Settings/AddOrUpdateGraphSetting",
                 new StringContent(body, Encoding.UTF8, "application/json"));
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            using var document = await client.GetFromJsonAsync<JsonDocument>($"/api/Settings/GetGraphSetting?graphSetting={source}");
-            var root = document!.RootElement;
+            using var document = await client.GetFromJsonAsync<JsonDocument>($"/api/Settings/GetGraphSettings?dataSources={source}");
+            Assert.Equal(1, document!.RootElement.GetArrayLength());
+            var root = document.RootElement[0];
             Assert.Equal(1, root.EnumerateObject().Count(property => property.Name.Equals("dataSource", StringComparison.OrdinalIgnoreCase)));
             Assert.Equal(source, root.GetProperty("dataSource").GetInt32());
             if (source == 0)
@@ -75,8 +75,16 @@ public class GraphSettingsHttpTests
                 Assert.False(root.GetProperty("isSynchronizedWithSecurityGraph").GetBoolean());
         }
 
-        using var all = await client.GetFromJsonAsync<JsonDocument>("/api/Settings/GetGraphSettings");
+        using var all = await client.GetFromJsonAsync<JsonDocument>("/api/Settings/GetGraphSettings?dataSources=0&dataSources=1&dataSources=1");
         Assert.Equal(2, all!.RootElement.GetArrayLength());
+        settings.Verify(manager => manager.GetGraphSettingsAsync("user-1", It.Is<IReadOnlyCollection<Domain.Settings.Graph.GraphDataSource>>(s => s.Count == 2)), Times.Once);
+        foreach (var query in new[] { "", "?dataSources=", "?dataSources=5", "?dataSources=0&dataSources=-1", "?dataSources=abc" })
+        {
+            using var invalid = await client.GetAsync("/api/Settings/GetGraphSettings" + query);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        using var removed = await client.GetAsync("/api/Settings/GetGraphSetting?graphSetting=0");
+        Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
         Assert.All(all.RootElement.EnumerateArray(), item =>
             Assert.Equal(1, item.EnumerateObject().Count(property => property.Name == "dataSource")));
 

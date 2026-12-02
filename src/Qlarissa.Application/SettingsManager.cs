@@ -11,11 +11,8 @@ public sealed class SettingsManager(ISettingsRepository settingsRepository, Disp
     private readonly ISettingsRepository _settingsRepository = settingsRepository ?? throw new ArgumentNullException(nameof(settingsRepository));
     private readonly DisplaySettingsOptions _displaySettingsOptions = displaySettingsOptions ?? throw new ArgumentNullException(nameof(displaySettingsOptions));
 
-    public Task<IEnumerable<GraphSettingBase>> GetGraphSettingsAsync(string userId)
-        => _settingsRepository.GetGraphSettingsAsync(userId);
-
-    public Task<GraphSettingBase> GetGraphSettingAsync(string userId, GraphDataSource graphSetting)
-        => _settingsRepository.GetGraphSettingAsync(userId, graphSetting);
+    public Task<IReadOnlyList<GraphSettingBase>> GetGraphSettingsAsync(string userId, IReadOnlyCollection<GraphDataSource> dataSources)
+        => _settingsRepository.GetGraphSettingsAsync(userId, dataSources);
 
     public Task AddOrUpdateGraphSettingAsync(string userId, GraphSettingBase graphSetting)
         => _settingsRepository.AddOrUpdateGraphSettingAsync(userId, graphSetting);

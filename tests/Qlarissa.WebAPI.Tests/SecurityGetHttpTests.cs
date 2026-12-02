@@ -34,8 +34,8 @@ public class SecurityGetHttpTests
         users.Setup(manager => manager.GetAsync(It.IsAny<ClaimsPrincipal>()))
             .ReturnsAsync(Result.Ok(new Domain.QlarissaUser { Id = "user-1" }));
         var settings = new Mock<ISettingsManager>();
-        settings.Setup(manager => manager.GetGraphSettingAsync("user-1", GraphDataSource.Security))
-            .ReturnsAsync(new SecurityGraphSettings { Bounds = new Bounds { EndDate = new DateOnly(2025, 1, 2) } });
+        settings.Setup(manager => manager.GetGraphSettingsAsync("user-1", It.Is<IReadOnlyCollection<GraphDataSource>>(sources => sources.SequenceEqual(new[] { GraphDataSource.Security }))))
+            .ReturnsAsync(new GraphSettingBase[] { new SecurityGraphSettings { Bounds = new Bounds { EndDate = new DateOnly(2025, 1, 2) } } });
         var security = new Stock
         {
             Id = 42,
@@ -67,13 +67,13 @@ public class SecurityGetHttpTests
 
         using var stored = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42");
         Assert.Equal(new[] { "2025-01-01", "2025-01-02" }, Dates(stored!));
-        settings.Verify(manager => manager.GetGraphSettingAsync("user-1", GraphDataSource.Security), Times.Once);
+        settings.Verify(manager => manager.GetGraphSettingsAsync("user-1", It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);
 
         using var overridden = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&startDate=2025-01-02&endDate=2025-01-03");
         Assert.Equal(new[] { "2025-01-02", "2025-01-03" }, Dates(overridden!));
         using var unbounded = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&totalReturnBaseValue=100");
         Assert.Equal(new[] { "2025-01-01", "2025-01-02", "2025-01-03" }, Dates(unbounded!));
-        settings.Verify(manager => manager.GetGraphSettingAsync(It.IsAny<string>(), It.IsAny<GraphDataSource>()), Times.Once);
+        settings.Verify(manager => manager.GetGraphSettingsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);
         users.Verify(manager => manager.GetAsync(It.IsAny<ClaimsPrincipal>()), Times.Once);
         Assert.Equal(new[] { 1, 2, 3 }, security.PriceHistory.Select(point => point.Date.Day));
 
@@ -99,7 +99,7 @@ public class SecurityGetHttpTests
         Assert.Equal(new[] { "2025-01-01" }, Dates(onlyEnd!));
         using var emptyBound = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&startDate=&asTotalReturn=false");
         Assert.Equal(3, Dates(emptyBound!).Length);
-        settings.Verify(manager => manager.GetGraphSettingAsync(It.IsAny<string>(), It.IsAny<GraphDataSource>()), Times.Once);
+        settings.Verify(manager => manager.GetGraphSettingsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);
 
         using var missing = await client.GetAsync("/api/Security/Get?id=99&asTotalReturn=true");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);

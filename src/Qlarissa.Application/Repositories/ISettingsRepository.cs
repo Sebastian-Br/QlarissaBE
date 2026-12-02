@@ -6,9 +6,7 @@ namespace Qlarissa.Application.Repositories;
 
 public interface ISettingsRepository
 {
-    Task<IEnumerable<GraphSettingBase>> GetGraphSettingsAsync(string userId);
-
-    Task<GraphSettingBase> GetGraphSettingAsync(string userId, GraphDataSource graphSetting);
+    Task<IReadOnlyList<GraphSettingBase>> GetGraphSettingsAsync(string userId, IReadOnlyCollection<GraphDataSource> dataSources);
 
     Task AddOrUpdateGraphSettingAsync(string userId, GraphSettingBase graphSetting);
 

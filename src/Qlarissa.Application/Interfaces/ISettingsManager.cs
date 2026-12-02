@@ -6,9 +6,10 @@ namespace Qlarissa.Application.Interfaces;
 
 public interface ISettingsManager
 {
-    Task<IEnumerable<GraphSettingBase>> GetGraphSettingsAsync(string userId);
-
-    Task<GraphSettingBase> GetGraphSettingAsync(string userId, GraphDataSource graphSetting);
+    /// <summary>
+    /// Gets the user's stored graph settings for the requested data sources. Sources without stored settings are omitted.
+    /// </summary>
+    Task<IReadOnlyList<GraphSettingBase>> GetGraphSettingsAsync(string userId, IReadOnlyCollection<GraphDataSource> dataSources);
 
     Task AddOrUpdateGraphSettingAsync(string userId, GraphSettingBase graphSetting);
 

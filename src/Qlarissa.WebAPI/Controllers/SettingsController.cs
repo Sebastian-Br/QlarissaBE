@@ -21,23 +21,25 @@ public sealed class SettingsController(
     private readonly Application.Settings.DisplaySettingsOptions _displaySettingsOptions =
         displaySettingsOptions.Value;
 
+    /// <summary>
+    /// Gets the stored graph settings for the given data sources, e.g. <c>?dataSources=0&amp;dataSources=1</c>
+    /// (values of the GraphDataSource enum). At least one value is required; unknown values are rejected, duplicates are ignored.
+    /// Sources without stored settings are omitted from the result.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<GraphSettingsBase>>> GetGraphSettingsAsync()
+    public async Task<ActionResult<IEnumerable<GraphSettingsBase>>> GetGraphSettingsAsync(
+        [FromQuery] int[]? dataSources)
     {
-        var user = await _userManager.GetAsync(User);
-        var graphSettings = await _settingsManager.GetGraphSettingsAsync(user.Value.Id);
-        return graphSettings.Select(GraphSettingsBase.FromDomainEntity).ToArray();
-    }
+        if (dataSources is null || dataSources.Length == 0)
+            return BadRequest("At least one data source is required.");
 
-    [HttpGet]
-    public async Task<ActionResult<GraphSettingsBase>> GetGraphSettingAsync(
-        [FromQuery] Domain.Settings.Graph.GraphDataSource graphSetting)
-    {
+        if (dataSources.Any(source => !Enum.IsDefined((Domain.Settings.Graph.GraphDataSource)source)))
+            return BadRequest("Unknown graph data source.");
+
         var user = await _userManager.GetAsync(User);
-        var graphSettings = await _settingsManager.GetGraphSettingAsync(
-            user.Value.Id,
-            graphSetting);
-        return GraphSettingsBase.FromDomainEntity(graphSettings);
+        var requested = dataSources.Distinct().Select(source => (Domain.Settings.Graph.GraphDataSource)source).ToArray();
+        var graphSettings = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, requested);
+        return graphSettings.Select(GraphSettingsBase.FromDomainEntity).ToArray();
     }
 
     [HttpPut]

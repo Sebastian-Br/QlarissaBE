@@ -28,23 +28,15 @@ public sealed class SettingsRepository(ApplicationDbContext context) : ISettings
         await _context.SaveChangesAsync();
     }
 
-    public async Task<IEnumerable<Domain.Settings.Graph.GraphSettingBase>> GetGraphSettingsAsync(string userId)
+    public async Task<IReadOnlyList<Domain.Settings.Graph.GraphSettingBase>> GetGraphSettingsAsync(string userId, IReadOnlyCollection<Domain.Settings.Graph.GraphDataSource> dataSources)
     {
+        var requested = dataSources.Select(source => (int)source).Distinct().ToArray();
         var dbEntities = await _context.GraphSettings
                                     .AsNoTracking()
-                                    .Where(x => x.UserId == userId)
+                                    .Where(x => x.UserId == userId && requested.Contains((int)x.DataSource))
                                     .ToListAsync();
 
-        return dbEntities.Select(x => x.ToDomainEntity());
-    }
-
-    public async Task<Domain.Settings.Graph.GraphSettingBase> GetGraphSettingAsync(string userId, Domain.Settings.Graph.GraphDataSource graphSetting)
-    {
-        var dbEntity = await _context.GraphSettings
-            .AsNoTracking()
-            .FirstAsync(x => x.UserId == userId && (int)x.DataSource == (int)graphSetting);
-
-        return dbEntity.ToDomainEntity();
+        return dbEntities.Select(x => x.ToDomainEntity()).ToArray();
     }
 
     public async Task<IReadOnlyList<Domain.Settings.DisplaySetting>> GetDisplaySettingsAsync(

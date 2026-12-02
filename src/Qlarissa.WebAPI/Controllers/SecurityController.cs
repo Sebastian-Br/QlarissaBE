@@ -73,7 +73,8 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
             if (user.IsFailed)
                 return Unauthorized(string.Join("; ", user.Errors.Select(error => error.Message)));
 
-            settings = (SecurityGraphSettings)await _settingsManager.GetGraphSettingAsync(user.Value.Id, GraphDataSource.Security);
+            var stored = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, [GraphDataSource.Security]);
+            settings = stored.OfType<SecurityGraphSettings>().FirstOrDefault() ?? new SecurityGraphSettings();
         }
 
         var security = await _securityManager.GetSecurityAsync(id, settings, cancellationToken);
