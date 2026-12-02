@@ -1,4 +1,4 @@
-﻿using Qlarissa.Domain.Securities.MarketData;
+using Qlarissa.Domain.Securities.MarketData;
 
 namespace Qlarissa.Domain.Securities.Base;
 
@@ -15,11 +15,15 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
 
     public IReadOnlyList<DailyPrice> PriceHistory {  get; set; } = [];
 
+    /// <summary>Calculated total-return series; only filled when requested via the graph settings and never persisted.</summary>
+    public IReadOnlyList<TotalReturnPoint> PriceHistoryAsTotalReturns { get; set; } = [];
+
     /// <summary>Returns a shallow copy with a different price history; other referenced data remains shared. Used to ensure the cached security is not modified.</summary>
-    public PubliclyTradedSecurityBase WithPriceHistory(IReadOnlyList<DailyPrice> priceHistory)
+    public PubliclyTradedSecurityBase WithPriceHistory(IReadOnlyList<DailyPrice> priceHistory, IReadOnlyList<TotalReturnPoint>? totalReturns = null)
     {
         var copy = (PubliclyTradedSecurityBase)MemberwiseClone();
         copy.PriceHistory = priceHistory;
+        copy.PriceHistoryAsTotalReturns = totalReturns ?? [];
         return copy;
     }
 

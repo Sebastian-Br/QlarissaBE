@@ -15,11 +15,16 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
 
     private readonly ApplicationDbContext _context = context ?? throw new ArgumentNullException(nameof(context));
 
-    public async Task AddSecurityAsync(Domain.Securities.Base.PubliclyTradedSecurityBase security, CancellationToken cancellationToken)
+    public async Task<Result> AddSecurityAsync(Domain.Securities.Base.PubliclyTradedSecurityBase security, CancellationToken cancellationToken)
     {
+        var errors = Domain.Securities.SecurityHistoryValidator.GetErrors(security);
+        if (errors.Count > 0)
+            return Result.Fail(errors.Select(error => $"Security '{security.Symbol}' was not added: {error}"));
+
         PubliclyTradedSecurityBase dbEntity = PubliclyTradedSecurityBase.FromDomainEntity(security);
         _context.Set<PubliclyTradedSecurityBase>().Add(dbEntity);
         await _context.SaveChangesAsync(cancellationToken);
+        return Result.Ok();
     }
 
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityFromCacheAsync(int id, CancellationToken cancellationToken)
@@ -36,9 +41,9 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
     {
         var result = await _context.Set<PubliclyTradedSecurityBase>()
             .AsNoTracking()
-            .Include(s => s.PriceHistory)
-            .Include(s => s.DividendPayouts)
-            .Include(s => s.Splits)
+            .Include(s => s.PriceHistory.OrderBy(p => p.Date))
+            .Include(s => s.DividendPayouts.OrderBy(p => p.PayoutDate))
+            .Include(s => s.Splits.OrderBy(p => p.Date))
             .Include(s => s.Currency)
             .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
@@ -48,7 +53,41 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
             return null;
         }
 
+        // No validation required here - securities are validated on Add / Update.
         return result.ToDomainEntity();
+    }
+
+    public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityAsTotalReturnFromCacheAsync(int id, CancellationToken cancellationToken)
+    {
+        return await _cache.GetOrSetAsync(
+                Key.FullSecurityAsTotalReturnKey(id),
+                async token => await GetSecurityAsTotalReturnAsync(id, token),
+                tags: [Tag.Security(id)],
+                token: cancellationToken
+            );
+    }
+
+    private async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityAsTotalReturnAsync(int id, CancellationToken cancellationToken)
+    {
+        var result = await _context.Set<PubliclyTradedSecurityBase>()
+            .AsNoTracking()
+            .Include(s => s.PriceHistory.OrderBy(p => p.Date))
+            .Include(s => s.DividendPayouts.OrderBy(p => p.PayoutDate))
+            .Include(s => s.Splits.OrderBy(p => p.Date))
+            .Include(s => s.Currency)
+            .AsSplitQuery()
+            .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+
+        if (result == null)
+        {
+            return null;
+        }
+
+        // No validation required here - securities are validated on Add / Update.
+        var domainEntity = result.ToDomainEntity();
+        domainEntity.PriceHistoryAsTotalReturns = Application.TotalReturnCalculator.CalculateWithBase100(domainEntity);
+        domainEntity.PriceHistory = [];
+        return domainEntity;
     }
 
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityBasicAsync(int id, CancellationToken cancellationToken)
@@ -100,6 +139,10 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
 
     public async Task<Result> UpdateSecurityAsync(Domain.Securities.Base.PubliclyTradedSecurityBase security, CancellationToken cancellationToken)
     {
+        var invalid = Domain.Securities.SecurityHistoryValidator.GetErrors(security);
+        if (invalid.Count > 0)
+            return Result.Fail(invalid.Select(error => $"Security with ID {security.Id} was not updated: {error}"));
+
         var dbEntity = await _context.Set<PubliclyTradedSecurityBase>()
             .Include(s => s.PriceHistory)
             .Include(s => s.DividendPayouts)
@@ -115,6 +158,7 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
 
         try
         {
+            // throws if incoming data attempts to update existing history incorrectly
             dbEntity.UpdateFromDomainEntity(security);
             await _context.SaveChangesAsync(cancellationToken);
             // Removes all security cache entries (full, basic), as well as cached watchedlists that watch this security.
@@ -132,4 +176,6 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
     {
         return await _context.Set<PubliclyTradedSecurityBase>().Select(x => x.Symbol).ToListAsync();
     }
+
+    
 }

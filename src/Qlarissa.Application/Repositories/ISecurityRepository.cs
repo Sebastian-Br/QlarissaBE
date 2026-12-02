@@ -1,5 +1,6 @@
 ﻿using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
+using Qlarissa.Domain.Settings.Graph;
 
 namespace Qlarissa.Application.Repositories;
 
@@ -12,6 +13,12 @@ public interface ISecurityRepository
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     Task<PubliclyTradedSecurityBase?> GetSecurityFromCacheAsync(int id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the cached, settings-independent security with its full-history total-return series (base 100) and an empty PriceHistory.
+    /// The returned instance is shared and must not be modified. Invalidated together with the normal entry when the security is updated.
+    /// </summary>
+    Task<PubliclyTradedSecurityBase?> GetSecurityAsTotalReturnFromCacheAsync(int id, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets a security with its currency by ID, but does not load navigation collections. 
@@ -30,10 +37,12 @@ public interface ISecurityRepository
 
     /// <summary>
     /// Adds a security to the database. The currency of that security must already exist.
+    /// The repository keeps its state clean: histories are stored in chronological order, and securities violating the value
+    /// invariants (see SecurityHistoryValidator) are rejected with a failed result. Reads return histories in chronological order.
     /// </summary>
     /// <param name="security"></param>
     /// <returns></returns>
-    Task AddSecurityAsync(PubliclyTradedSecurityBase security, CancellationToken cancellationToken);
+    Task<FluentResults.Result> AddSecurityAsync(PubliclyTradedSecurityBase security, CancellationToken cancellationToken);
 
     Task<bool> SecurityExistsAsync(string tickerSymbol);
 

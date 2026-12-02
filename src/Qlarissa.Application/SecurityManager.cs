@@ -1,4 +1,4 @@
-﻿using FluentResults;
+using FluentResults;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
@@ -24,9 +24,25 @@ public sealed class SecurityManager(
 
     public async Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken)
     {
+        if (settings?.AsTotalReturn == true)
+        {
+            if (!double.IsFinite(settings.TotalReturnBaseValue) || settings.TotalReturnBaseValue <= 0)
+                throw new ArgumentOutOfRangeException(nameof(settings), "TotalReturnBaseValue must be a finite number greater than 0.");
+
+            var cached = await _securityRepository.GetSecurityAsTotalReturnFromCacheAsync(id, cancellationToken);
+            if (cached is null)
+                return null;
+
+            // The cached instance is shared across users and settings: scale into new points and return a copy.
+            return cached.WithPriceHistory([], TotalReturnCalculator.Scale(cached.PriceHistoryAsTotalReturns, settings));
+        }
+
         var security = await _securityRepository.GetSecurityFromCacheAsync(id, cancellationToken);
+        if (security is null)
+            return null;
+
         var bounds = settings?.Bounds;
-        if (security is null || bounds is null || (bounds.StartDate is null && bounds.EndDate is null))
+        if (bounds is null || (bounds.StartDate is null && bounds.EndDate is null))
             return security;
 
         var history = security.PriceHistory
@@ -34,10 +50,9 @@ public sealed class SecurityManager(
                 && (bounds.EndDate is null || point.Date <= bounds.EndDate.Value))
             .ToArray();
 
-        // Must return a new instance of the security with the filtered price history, otherwise the cached security will be modified.
+        // Must return a new instance of the security, otherwise the cached security will be modified.
         return security.WithPriceHistory(history);
     }
-
     public async Task<Result<string>> AddSecurityAsync(string securityTickerSymbol, CancellationToken cancellationToken)
     {
         if (await _securityRepository.SecurityExistsAsync(securityTickerSymbol))
@@ -59,7 +74,10 @@ public sealed class SecurityManager(
         }
 
         domainEntity.Currency = currency;
-        await _securityRepository.AddSecurityAsync(domainEntity, cancellationToken);
+        var addResult = await _securityRepository.AddSecurityAsync(domainEntity, cancellationToken);
+        if (addResult.IsFailed)
+            return addResult.ToResult<string>();
+
         await _livePriceService.SubscribeAsync([domainEntity.Symbol], CancellationToken.None);
 
         return Result.Ok(domainEntity.Symbol);

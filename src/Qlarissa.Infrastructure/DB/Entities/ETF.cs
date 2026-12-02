@@ -18,8 +18,8 @@ public sealed class ETF : PubliclyTradedSecurityBase
         dbEntity.ISIN = domainEntity.ISIN;
         dbEntity.NetExpenseRatio = domainEntity.NetExpenseRatio;
         dbEntity.DividendYield = domainEntity.DividendYield;
-        dbEntity.DividendPayouts = domainEntity.DistributionEvents.Select(x => DividendPayout.FromDomainEntity(x, domainEntity)).ToList();
-        dbEntity.Splits = domainEntity.Splits.Select(x => Split.FromDomainEntity(x, domainEntity)).ToList();
+        dbEntity.DividendPayouts = domainEntity.DistributionEvents.OrderBy(x => x.PayoutDate).Select(x => DividendPayout.FromDomainEntity(x, domainEntity)).ToList();
+        dbEntity.Splits = domainEntity.Splits.OrderBy(x => x.Date).Select(x => Split.FromDomainEntity(x, domainEntity)).ToList();
         return dbEntity;
     }
 
@@ -30,8 +30,8 @@ public sealed class ETF : PubliclyTradedSecurityBase
         domainEntity.ISIN = ISIN;
         domainEntity.NetExpenseRatio = NetExpenseRatio;
         domainEntity.DividendYield = DividendYield;
-        domainEntity.DistributionEvents = DividendPayouts.Select(DividendPayout.ToDomainEntity).ToList();
-        domainEntity.Splits = Splits.Select(Split.ToDomainEntity).ToList();
+        domainEntity.DistributionEvents = DividendPayouts.OrderBy(x => x.PayoutDate).Select(DividendPayout.ToDomainEntity).ToList();
+        domainEntity.Splits = Splits.OrderBy(x => x.Date).Select(Split.ToDomainEntity).ToList();
         return domainEntity;
     }
 
@@ -53,6 +53,11 @@ public sealed class ETF : PubliclyTradedSecurityBase
                 }
                 else
                 {
+                    if (incomingPrice.Date <= PriceHistoryLastDataPointDate)
+                    {
+                        throw new InvalidOperationException($"Incoming price history for ETF {Name} contains an entry for {incomingPrice.Date:yyyy-MM-dd}, attempting to insert entries before or at {PriceHistoryLastDataPointDate:yyyy-MM-dd}.");
+                    }
+
                     PriceHistory.Add(incomingPrice);
                 }
             }
@@ -66,11 +71,16 @@ public sealed class ETF : PubliclyTradedSecurityBase
                 }
                 else
                 {
+                    if (incomingPayout.PayoutDate <= PriceHistoryLastDataPointDate)
+                    {
+                        throw new InvalidOperationException($"Incoming payout history for ETF {Name} contains an entry for {incomingPayout.PayoutDate:yyyy-MM-dd}, attempting to insert entries before or at {PriceHistoryLastDataPointDate:yyyy-MM-dd}.");
+                    }
+
                     DividendPayouts.Add(incomingPayout);
                 }
             }
 
-            var newSplits = incomingDbEntity.Splits.Where(split => split.Date > Splits.Last().Date);
+            var newSplits = incomingDbEntity.Splits.Where(split => split.Date > PriceHistoryLastDataPointDate);
             foreach (var newSplit in newSplits)
             {
                 Splits.Add(newSplit);
@@ -79,8 +89,8 @@ public sealed class ETF : PubliclyTradedSecurityBase
         else // No new splits - just add new data instead of updating existing history.
         {
             if (incomingDbEntity.PriceHistory.FirstOrDefault()?.Date <= PriceHistoryLastDataPointDate
-                || incomingDbEntity.DividendPayouts.FirstOrDefault()?.PayoutDate <= DividendPayouts.LastOrDefault()?.PayoutDate
-                || incomingDbEntity.Splits.FirstOrDefault()?.Date <= Splits.LastOrDefault()?.Date)
+                || incomingDbEntity.DividendPayouts.FirstOrDefault()?.PayoutDate <= PriceHistoryLastDataPointDate
+                || incomingDbEntity.Splits.FirstOrDefault()?.Date <= PriceHistoryLastDataPointDate)
             {
                 // We expect only new data to be present in the incoming entity.
                 throw new InvalidOperationException("Incoming history is attempting to update existing entries, but no new splits have occurred.");
@@ -88,7 +98,7 @@ public sealed class ETF : PubliclyTradedSecurityBase
 
             foreach (var price in incomingDbEntity.PriceHistory)
             {
-                PriceHistory.Add(price); // We can trust the incoming price history to be in chronological order. It is ordered by the IMarketDataClient.
+                PriceHistory.Add(price);
             }
 
             foreach (var dividend in incomingDbEntity.DividendPayouts)

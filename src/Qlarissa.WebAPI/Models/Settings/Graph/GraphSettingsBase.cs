@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
 namespace Qlarissa.WebAPI.Models.Settings.Graph;
@@ -25,7 +25,7 @@ public class GraphSettingsBase : IValidatableObject
     public virtual Domain.Settings.Graph.GraphSettingBase ToDomainEntity() =>
         throw new InvalidOperationException("Graph settings require a valid data source.");
 
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    public virtual IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (GetType() == typeof(GraphSettingsBase))
             yield return new ValidationResult("Graph settings require a valid dataSource.", ["dataSource"]);

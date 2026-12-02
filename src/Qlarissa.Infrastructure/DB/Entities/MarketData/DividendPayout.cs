@@ -56,6 +56,7 @@ public class DividendPayoutConfiguration : IEntityTypeConfiguration<DividendPayo
             .HasForeignKey(dp => dp.SecurityId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasIndex(dp => dp.SecurityId);
+        // Ensure that each security can only have one dividend payout per date. Speeds up sorting.
+        builder.HasIndex(dp => new { dp.SecurityId, dp.PayoutDate }).IsUnique();
     }
 }

@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Domain.Settings.Graph;
@@ -28,10 +29,44 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         return Ok(result.Value);
     }
 
+    /// <summary>
+    /// Gets a security. Graph settings are optional flat query parameters (asTotalReturn, totalReturnBaseValue,
+    /// startDate, endDate, start, end); omitted values use their defaults. If none are supplied, the authenticated user's
+    /// stored security graph settings are used. Date bounds apply inclusively to price history; missing bounds are unbounded.
+    /// </summary>
     [HttpGet]
-    public async Task<ActionResult<Models.Security.Base.PubliclyTradedSecurityBase>> GetAsync([FromQuery] GetSecurityRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult<Models.Security.Base.PubliclyTradedSecurityBase>> GetAsync(
+        [FromQuery] int id,
+        [FromQuery] bool? asTotalReturn,
+        [FromQuery] double? totalReturnBaseValue,
+        [FromQuery] DateOnly? startDate,
+        [FromQuery] DateOnly? endDate,
+        [FromQuery] double? start,
+        [FromQuery] double? end,
+        CancellationToken cancellationToken)
     {
-        var settings = request.SecurityGraphSettings?.ToDomainEntity();
+        SecurityGraphSettings? settings = null;
+        if (new object?[] { asTotalReturn, totalReturnBaseValue, startDate, endDate, start, end }.Any(value => value is not null))
+        {
+            var queryModel = new Models.Settings.Graph.SecurityGraphSettings
+            {
+                AsTotalReturn = asTotalReturn ?? false,
+                Bounds = startDate is null && endDate is null && start is null && end is null
+                    ? null
+                    : new Models.Settings.Bounds { StartDate = startDate, EndDate = endDate, Start = start, End = end }
+            };
+            if (totalReturnBaseValue is not null)
+                queryModel.TotalReturnBaseValue = totalReturnBaseValue.Value;
+
+            foreach (var error in queryModel.Validate(new ValidationContext(queryModel)))
+                foreach (var member in error.MemberNames.DefaultIfEmpty(string.Empty))
+                    ModelState.AddModelError(member, error.ErrorMessage ?? "Invalid graph settings.");
+            if (!ModelState.IsValid)
+                return ValidationProblem(ModelState);
+
+            settings = queryModel.ToDomainEntity();
+        }
+
         if (settings is null)
         {
             var user = await _userManager.GetAsync(User);
@@ -41,10 +76,10 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
             settings = (SecurityGraphSettings)await _settingsManager.GetGraphSettingAsync(user.Value.Id, GraphDataSource.Security);
         }
 
-        var security = await _securityManager.GetSecurityAsync(request.Id, settings, cancellationToken);
+        var security = await _securityManager.GetSecurityAsync(id, settings, cancellationToken);
         if (security == null)
         {
-            return NotFound($"Security with ID '{request.Id}' not found.");
+            return NotFound($"Security with ID '{id}' not found.");
         }
 
         var webApiModel = Models.Security.Base.PubliclyTradedSecurityBase.FromDomainEntity(security);

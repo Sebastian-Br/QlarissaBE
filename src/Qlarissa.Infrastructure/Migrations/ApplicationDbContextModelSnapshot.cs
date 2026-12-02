@@ -705,6 +705,9 @@ namespace Qlarissa.Infrastructure.Migrations
                     b.Property<bool>("AsTotalReturn")
                         .HasColumnType("bit");
 
+                    b.Property<double>("TotalReturnBaseValue")
+                        .HasColumnType("float");
+
                     b.HasDiscriminator().HasValue("SecurityGraphSettings");
                 });
 
