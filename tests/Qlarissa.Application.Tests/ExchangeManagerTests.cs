@@ -60,22 +60,33 @@ public class ExchangeManagerTests
         Assert.True((await manager.RecordMarketStateAsync("NMS", "PRE", Now.AddMinutes(2), default)).IsSuccess);
     }
 
-    [Fact]
-    public async Task Record_MapsUnknownAndStaleToCodedErrors()
+    [Theory]
+    [InlineData(RecordObservationOutcome.Unchanged)]
+    [InlineData(RecordObservationOutcome.Stale)]
+    [InlineData(RecordObservationOutcome.UnknownExchange)]
+    public async Task Record_PassesRepositoryOutcomeThroughAsSuccessfulResult(RecordObservationOutcome outcome)
     {
         var (manager, repo) = Create();
-        repo.Setup(r => r.RecordMarketStateAsync("XXX", It.IsAny<MarketState>(), It.IsAny<DateTime>(), It.IsAny<int>(), default))
-            .ReturnsAsync(RecordObservationOutcome.UnknownExchange);
         repo.Setup(r => r.RecordMarketStateAsync("NMS", It.IsAny<MarketState>(), It.IsAny<DateTime>(), It.IsAny<int>(), default))
-            .ReturnsAsync(RecordObservationOutcome.Stale);
+            .ReturnsAsync(outcome);
 
-        var unknown = await manager.RecordMarketStateAsync("XXX", "PRE", Now, default);
-        var stale = await manager.RecordMarketStateAsync("NMS", "PRE", Now, default);
+        var result = await manager.RecordMarketStateAsync("NMS", "PRE", Now, default);
 
-        Assert.Equal(Interfaces.ExchangeErrors.UnknownExchange, unknown.Errors[0].Metadata["code"]);
-        Assert.Equal(Interfaces.ExchangeErrors.Stale, stale.Errors[0].Metadata["code"]);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(outcome, result.Value);
     }
 
+    [Fact]
+    public async Task GetRecent_UnknownExchangeIsSuccessfulNull()
+    {
+        var (manager, repo) = Create();
+        repo.Setup(r => r.GetRecentMarketStatesAsync("XXX", 10, default)).ReturnsAsync((IReadOnlyList<ExchangeMarketObservation>?)null);
+
+        var result = await manager.GetRecentMarketStatesAsync("XXX", null, default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Value);
+    }
     [Theory]
     [InlineData(null, 10)]
     [InlineData(1, 1)]

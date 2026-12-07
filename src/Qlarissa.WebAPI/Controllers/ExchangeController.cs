@@ -31,9 +31,16 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
         var result = await _exchangeManager.RecordMarketStateAsync(
             request.ExchangeShortName, request.State, request.ObservedAtUtc!.Value.UtcDateTime, cancellationToken);
         if (result.IsFailed)
-            return ToProblem(result.Errors);
+            return InvalidInput(result.Errors);
 
-        return Ok(new RecordMarketStateResponse { Recorded = result.Value == RecordObservationOutcome.Recorded });
+        return result.Value switch
+        {
+            RecordObservationOutcome.Recorded => Ok(new RecordMarketStateResponse { Recorded = true }),
+            RecordObservationOutcome.Unchanged => Ok(new RecordMarketStateResponse { Recorded = false }),
+            RecordObservationOutcome.Stale => Problem("The observation is older than the latest recorded state.", statusCode: StatusCodes.Status409Conflict),
+            RecordObservationOutcome.UnknownExchange => UnknownExchange(request.ExchangeShortName),
+            _ => throw new InvalidOperationException($"Unhandled outcome {result.Value}.")
+        };
     }
 
     /// <summary>
@@ -49,21 +56,16 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
     {
         var result = await _exchangeManager.GetRecentMarketStatesAsync(shortName, count, cancellationToken);
         if (result.IsFailed)
-            return ToProblem(result.Errors);
+            return InvalidInput(result.Errors);
+        if (result.Value is null)
+            return UnknownExchange(shortName);
 
         return Ok(result.Value.Select(MarketStateObservation.FromDomainEntity).ToArray());
     }
 
-    private ActionResult ToProblem(IEnumerable<FluentResults.IError> errors)
-    {
-        var list = errors.ToList();
-        var code = list.Select(e => e.Metadata.GetValueOrDefault("code") as string).FirstOrDefault(c => c is not null);
-        var status = code switch
-        {
-            ExchangeErrors.UnknownExchange => StatusCodes.Status404NotFound,
-            ExchangeErrors.Stale => StatusCodes.Status409Conflict,
-            _ => StatusCodes.Status400BadRequest
-        };
-        return Problem(string.Join(" ", list.Select(e => e.Message)), statusCode: status);
-    }
+    private ActionResult InvalidInput(IEnumerable<FluentResults.IError> errors) =>
+        Problem(string.Join(" ", errors.Select(e => e.Message)), statusCode: StatusCodes.Status400BadRequest);
+
+    private ActionResult UnknownExchange(string? shortName) =>
+        Problem($"Exchange '{shortName}' does not exist.", statusCode: StatusCodes.Status404NotFound);
 }

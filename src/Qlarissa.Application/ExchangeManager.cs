@@ -32,31 +32,22 @@ public sealed class ExchangeManager(
         if (observedAtUtc > _time.GetUtcNow().UtcDateTime.AddSeconds(_options.MaxClockSkewSeconds))
             return Result.Fail("observedAtUtc must not be in the future.");
 
-        var outcome = await _repository.RecordMarketStateAsync(
-            name.Value, parsed, observedAtUtc, _options.MaxObservationsPerExchange, cancellationToken);
-        return outcome switch
-        {
-            RecordObservationOutcome.UnknownExchange => Result.Fail(new Error($"Exchange '{name.Value}' does not exist.").WithMetadata("code", ExchangeErrors.UnknownExchange)),
-            RecordObservationOutcome.Stale => Result.Fail(new Error("The observation is older than the latest recorded state.").WithMetadata("code", ExchangeErrors.Stale)),
-            _ => Result.Ok(outcome)
-        };
+        return Result.Ok(await _repository.RecordMarketStateAsync(
+            name.Value, parsed, observedAtUtc, _options.MaxObservationsPerExchange, cancellationToken));
     }
 
-    public async Task<Result<IReadOnlyList<ExchangeMarketObservation>>> GetRecentMarketStatesAsync(
+    public async Task<Result<IReadOnlyList<ExchangeMarketObservation>?>> GetRecentMarketStatesAsync(
         string? exchangeShortName,
         int? count,
         CancellationToken cancellationToken)
     {
         var name = ValidateShortName(exchangeShortName);
-        if (name.IsFailed) return name.ToResult<IReadOnlyList<ExchangeMarketObservation>>();
+        if (name.IsFailed) return name.ToResult<IReadOnlyList<ExchangeMarketObservation>?>();
         var requested = count ?? _options.DefaultRecentCount;
         if (requested < 1 || requested > _options.MaxRecentCount)
             return Result.Fail($"count must be between 1 and {_options.MaxRecentCount}.");
 
-        var history = await _repository.GetRecentMarketStatesAsync(name.Value, requested, cancellationToken);
-        return history is null
-            ? Result.Fail(new Error($"Exchange '{name.Value}' does not exist.").WithMetadata("code", ExchangeErrors.UnknownExchange))
-            : Result.Ok(history);
+        return Result.Ok(await _repository.GetRecentMarketStatesAsync(name.Value, requested, cancellationToken));
     }
 
     private static Result<string> ValidateShortName(string? value)

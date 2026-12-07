@@ -6,22 +6,16 @@ namespace Qlarissa.Application.Interfaces;
 
 public interface IExchangeManager
 {
-    /// <summary>Records an observation of a known exchange. Failures describe invalid input.</summary>
+    /// <summary>Records an observation. A failed result means invalid input; unknown exchange and stale observations are reported by the outcome.</summary>
     Task<Result<RecordObservationOutcome>> RecordMarketStateAsync(
         string? exchangeShortName,
         string? state,
         DateTime observedAtUtc,
         CancellationToken cancellationToken);
 
-    /// <summary>Returns the latest observations newest first, or a failed result for invalid input / unknown exchange.</summary>
-    Task<Result<IReadOnlyList<ExchangeMarketObservation>>> GetRecentMarketStatesAsync(
+    /// <summary>Latest observations newest first; a successful null value means the exchange does not exist. A failed result means invalid input.</summary>
+    Task<Result<IReadOnlyList<ExchangeMarketObservation>?>> GetRecentMarketStatesAsync(
         string? exchangeShortName,
         int? count,
         CancellationToken cancellationToken);
-}
-
-public static class ExchangeErrors
-{
-    public const string UnknownExchange = "UnknownExchange";
-    public const string Stale = "Stale";
 }
