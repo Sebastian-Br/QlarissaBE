@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Qlarissa.Application.Repositories;
+using Qlarissa.Infrastructure.DB.Entities;
 using Qlarissa.Infrastructure.DB.Entities.Base;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -22,9 +23,25 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
             return Result.Fail(errors.Select(error => $"Security '{security.Symbol}' was not added: {error}"));
 
         PubliclyTradedSecurityBase dbEntity = PubliclyTradedSecurityBase.FromDomainEntity(security);
+        dbEntity.Exchange = await GetOrUpdateExchangeAsync(security.Exchange, cancellationToken);
         _context.Set<PubliclyTradedSecurityBase>().Add(dbEntity);
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Ok();
+    }
+
+    private async Task<Exchange> GetOrUpdateExchangeAsync(Domain.Securities.Exchange exchange, CancellationToken cancellationToken)
+    {
+        // Atomic insert-if-missing: the range lock (HOLDLOCK) plus the unique ShortName index make concurrent
+        // get-or-create calls for the same exchange converge on a single row instead of failing.
+        await _context.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO [Exchanges] ([Name], [ShortName])
+SELECT {exchange.Name}, {exchange.ShortName}
+WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [ShortName] = {exchange.ShortName})", cancellationToken);
+
+        var dbExchange = await _context.Exchanges.FirstAsync(e => e.ShortName == exchange.ShortName, cancellationToken);
+        // ShortName is the unique identifier for an exchange and can not be updated / the Exchange would not be found anyways in that case.
+        dbExchange.Name = exchange.Name;
+        return dbExchange;
     }
 
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityFromCacheAsync(int id, CancellationToken cancellationToken)
@@ -45,6 +62,7 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
             .Include(s => s.DividendPayouts.OrderBy(p => p.PayoutDate))
             .Include(s => s.Splits.OrderBy(p => p.Date))
             .Include(s => s.Currency)
+            .Include(s => s.Exchange)
             .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
@@ -75,6 +93,7 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
             .Include(s => s.DividendPayouts.OrderBy(p => p.PayoutDate))
             .Include(s => s.Splits.OrderBy(p => p.Date))
             .Include(s => s.Currency)
+            .Include(s => s.Exchange)
             .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
@@ -95,6 +114,8 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
         var result = await _context.Set<PubliclyTradedSecurityBase>()
             .AsNoTracking()
             .Include(s => s.Currency)
+            // not sure yet if Exchange should be included here
+            .Include(s => s.Exchange)
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
         if (result == null)
@@ -125,9 +146,9 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
                 Id = s.Id,
                 Name = s.Name,
                 Symbol = s.Symbol,
-                SecurityType = (Domain.Securities.Base.SecurityType)s.SecurityType,
-                Exchange = s.ExchangeName,
-                ExchangeShortName = s.ExchangeShortName
+                SecurityType = s.SecurityType,
+                Exchange = s.Exchange.Name,
+                ExchangeShortName = s.Exchange.ShortName
             })
             .ToListAsync(cancellationToken);
 
@@ -160,6 +181,7 @@ public sealed class SecurityRepository(ILogger<SecurityRepository> logger, IFusi
         {
             // throws if incoming data attempts to update existing history incorrectly
             dbEntity.UpdateFromDomainEntity(security);
+            dbEntity.Exchange = await GetOrUpdateExchangeAsync(security.Exchange, cancellationToken);
             await _context.SaveChangesAsync(cancellationToken);
             // Removes all security cache entries (full, basic), as well as cached watchedlists that watch this security.
             await cache.RemoveByTagAsync(Tag.Security(security.Id), token: cancellationToken);

@@ -94,14 +94,18 @@ public class Security
         domainEntity.Name = Info.LongName;
         domainEntity.ShortName = Info.ShortName;
         domainEntity.Currency = new Domain.Currency { Symbol = Info.Currency }; // fully loaded later on in the application layer
-        domainEntity.ExchangeName = Info.FullExchangeName;
-        domainEntity.ExchangeShortName = Info.Exchange;
+        domainEntity.Exchange = new Domain.Securities.Exchange
+        {
+            Name = Info.FullExchangeName,
+            ShortName = Info.Exchange
+        };
+
         domainEntity.Symbol = Info.Symbol;
         domainEntity.PriceHistory = History.Select(h => h.ToDomainEntity()).OrderBy(h => h.Date).ToList();
         domainEntity.Price = Info.FullDayPrice;
         var now = DateTime.UtcNow;
         domainEntity.PriceLastUpdatedTime = now;
-        domainEntity.InformationLastUpdatedTime = now;
+        domainEntity.InformationLastUpdatedTimeUtc = now;
 
         return domainEntity;
     }

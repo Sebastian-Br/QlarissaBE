@@ -83,14 +83,13 @@ public class SecurityModelsTests
                 Name = "United States Dollar"
             },
             SecurityType = Domain.Securities.Base.SecurityType.Stock,
-            ExchangeName = "Exchange",
-            ExchangeShortName = "EXCHG",
+            Exchange = new Domain.Securities.Exchange { Name = "Exchange", ShortName = "EXCHG" },
             Symbol = "SOCO",
             PriceHistory = GeneratePriceHistoryDomainEntity(),
             Price = 102.7,
             PriceLastUpdatedTime = DateTime.UtcNow,
             // PriceHistoryLastDataPointDate = new DateOnly(2022, 8, 30), -- duplicated not required for presentation layer
-            InformationLastUpdatedTime = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc)
+            InformationLastUpdatedTimeUtc = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc)
         };
 
         var apiModel = Models.Security.Base.PubliclyTradedSecurityBase.FromDomainEntity(domainEntity);
@@ -103,8 +102,8 @@ public class SecurityModelsTests
         Assert.Equal(domainEntity.Currency.Symbol, apiModel.Currency.Symbol);
         Assert.Equal(domainEntity.Currency.Name, apiModel.Currency.Name);
         Assert.Equal(domainEntity.SecurityType, apiModel.SecurityType);
-        Assert.Equal(domainEntity.ExchangeName, apiModel.ExchangeName);
-        Assert.Equal(domainEntity.ExchangeShortName, apiModel.ExchangeShortName);
+        Assert.Equal(domainEntity.Exchange.Name, apiModel.Exchange.Name);
+        Assert.Equal(domainEntity.Exchange.ShortName, apiModel.Exchange.ShortName);
         Assert.Equal(domainEntity.Symbol, apiModel.Symbol);
 
         var apiModelPriceHistoryArray = apiModel.PriceHistory.ToArray();
@@ -123,7 +122,7 @@ public class SecurityModelsTests
 
         Assert.Equal(domainEntity.Price, apiModel.Price);
         Assert.Equal(domainEntity.PriceLastUpdatedTime, apiModel.PriceLastUpdatedTime);
-        Assert.Equal(domainEntity.InformationLastUpdatedTime, apiModel.LastCompleteUpdateTime);
+        Assert.Equal(domainEntity.InformationLastUpdatedTimeUtc, apiModel.LastCompleteUpdateTime);
     }
 
     [Fact]
@@ -141,14 +140,13 @@ public class SecurityModelsTests
                 Name = "United States Dollar"
             },
             SecurityType = Domain.Securities.Base.SecurityType.Stock,
-            ExchangeName = "Exchange",
-            ExchangeShortName = "EXCHG",
+            Exchange = new Domain.Securities.Exchange { Name = "Exchange", ShortName = "EXCHG" },
             Symbol = "SOCO",
             PriceHistory = GeneratePriceHistoryDomainEntity(),
             Price = 102.7,
             PriceLastUpdatedTime = DateTime.UtcNow,
             // PriceHistoryLastDataPointDate = new DateOnly(2022, 8, 30), -- duplicated not required for presentation layer
-            InformationLastUpdatedTime = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc),
+            InformationLastUpdatedTimeUtc = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc),
             ISIN = "US1234567890",
             InvestorRelationsURL = "https://www.somecompany.com/investors",
             BusinessSummary = "Some Company is a leading acceptor of your cash.",
@@ -170,8 +168,8 @@ public class SecurityModelsTests
         Assert.Equal(domainEntity.Currency.Symbol, apiModel.Currency.Symbol);
         Assert.Equal(domainEntity.Currency.Name, apiModel.Currency.Name);
         Assert.Equal(domainEntity.SecurityType, apiModel.SecurityType);
-        Assert.Equal(domainEntity.ExchangeName, apiModel.ExchangeName);
-        Assert.Equal(domainEntity.ExchangeShortName, apiModel.ExchangeShortName);
+        Assert.Equal(domainEntity.Exchange.Name, apiModel.Exchange.Name);
+        Assert.Equal(domainEntity.Exchange.ShortName, apiModel.Exchange.ShortName);
         Assert.Equal(domainEntity.Symbol, apiModel.Symbol);
 
         var apiModelPriceHistoryArray = apiModel.PriceHistory.ToArray();
@@ -190,7 +188,7 @@ public class SecurityModelsTests
 
         Assert.Equal(domainEntity.Price, apiModel.Price);
         Assert.Equal(domainEntity.PriceLastUpdatedTime, apiModel.PriceLastUpdatedTime);
-        Assert.Equal(domainEntity.InformationLastUpdatedTime, apiModel.LastCompleteUpdateTime);
+        Assert.Equal(domainEntity.InformationLastUpdatedTimeUtc, apiModel.LastCompleteUpdateTime);
         Assert.Equal(domainEntity.ISIN, apiModel.ISIN);
         Assert.Equal(domainEntity.InvestorRelationsURL, apiModel.InvestorRelationsURL);
         Assert.Equal(domainEntity.BusinessSummary, apiModel.BusinessSummary);

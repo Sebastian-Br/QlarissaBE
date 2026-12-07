@@ -6,9 +6,9 @@ namespace Qlarissa.Infrastructure.DB.Entities.Base;
 
 public abstract class PubliclyTradedSecurityBase : SecurityBase
 {
-    public string ExchangeName { get; set; } = string.Empty;
+    public int ExchangeId { get; set; }
 
-    public string ExchangeShortName { get; set; } = string.Empty;
+    public Exchange Exchange { get; set; }
 
     public string Symbol { get; set; } = string.Empty;
 
@@ -39,14 +39,13 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     protected static void FromDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity, PubliclyTradedSecurityBase dbEntity)
     {
         SecurityBase.FromDomainEntity(domainEntity, dbEntity);
-        dbEntity.ExchangeName = domainEntity.ExchangeName;
-        dbEntity.ExchangeShortName = domainEntity.ExchangeShortName;
+        // Exchange is set separately.
         dbEntity.Symbol = domainEntity.Symbol;
         dbEntity.Price = domainEntity.Price;
         dbEntity.PriceLastUpdatedTime = domainEntity.PriceLastUpdatedTime;
         var orderedPrices = domainEntity.PriceHistory.OrderBy(x => x.Date).ToList();
         dbEntity.PriceHistoryLastDataPointDate = orderedPrices.Last().Date;
-        dbEntity.InformationLastUpdatedTime = domainEntity.InformationLastUpdatedTime;
+        dbEntity.InformationLastUpdatedTime = domainEntity.InformationLastUpdatedTimeUtc;
         dbEntity.PriceHistory = orderedPrices.Select(x => DailyPrice.FromDomainEntity(x, domainEntity)).ToList();
     }
 
@@ -65,13 +64,12 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     protected static void ToDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity, PubliclyTradedSecurityBase dbEntity)
     {
         SecurityBase.ToDomainEntity(domainEntity, dbEntity);
-        domainEntity.ExchangeName = dbEntity.ExchangeName;
-        domainEntity.ExchangeShortName= dbEntity.ExchangeShortName;
+        domainEntity.Exchange = dbEntity.Exchange.ToDomainEntity();
         domainEntity.Symbol = dbEntity.Symbol;
         domainEntity.Price = dbEntity.Price;
         domainEntity.PriceLastUpdatedTime = dbEntity.PriceLastUpdatedTime;
         domainEntity.PriceHistoryLastDataPointDate = dbEntity.PriceHistoryLastDataPointDate;
-        domainEntity.InformationLastUpdatedTime = dbEntity.InformationLastUpdatedTime;
+        domainEntity.InformationLastUpdatedTimeUtc = dbEntity.InformationLastUpdatedTime;
         // sorted by the repository.
         domainEntity.PriceHistory = dbEntity.PriceHistory.Select(DailyPrice.ToDomainEntity).ToList();
     }
@@ -93,8 +91,6 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         var incomingDbEntity = FromDomainEntity(domainEntity);
         Name = incomingDbEntity.Name;
         ShortName = incomingDbEntity.ShortName;
-        ExchangeName = incomingDbEntity.ExchangeName;
-        ExchangeShortName = incomingDbEntity.ExchangeShortName;
         Symbol = incomingDbEntity.Symbol;
 
         switch (this)
@@ -131,5 +127,11 @@ public class PubliclyTradedSecurityBaseConfiguration : IEntityTypeConfiguration<
     public void Configure(EntityTypeBuilder<PubliclyTradedSecurityBase> builder)
     {
         builder.HasIndex(s => s.Symbol).IsUnique();
+
+        builder.HasOne(s => s.Exchange)
+                .WithMany()
+                .HasForeignKey(s => s.ExchangeId)
+                // Deleting an exchange must never delete its securities.
+                .OnDelete(DeleteBehavior.Restrict);
     }
 }

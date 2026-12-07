@@ -342,6 +342,60 @@ namespace Qlarissa.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.Exchange", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("ShortName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShortName")
+                        .IsUnique();
+
+                    b.ToTable("Exchanges");
+                });
+
+            modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.ExchangeHistory", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ExchangeId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ObservedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExchangeId", "ObservedAtUtc", "Id")
+                        .IsDescending(false, true, true);
+
+                    b.ToTable("ExchangeHistories", t =>
+                        {
+                            t.HasCheckConstraint("CK_ExchangeHistory_State", "[State] BETWEEN 0 AND 5");
+                        });
+                });
+
             modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.Holdings.Holding", b =>
                 {
                     b.Property<int>("Id")
@@ -454,7 +508,8 @@ namespace Qlarissa.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SecurityId");
+                    b.HasIndex("SecurityId", "PayoutDate")
+                        .IsUnique();
 
                     b.ToTable("DividendPayout");
                 });
@@ -478,7 +533,8 @@ namespace Qlarissa.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SecurityId");
+                    b.HasIndex("SecurityId", "Date")
+                        .IsUnique();
 
                     b.ToTable("Split");
                 });
@@ -657,13 +713,8 @@ namespace Qlarissa.Infrastructure.Migrations
                 {
                     b.HasBaseType("Qlarissa.Infrastructure.DB.Entities.Base.SecurityBase");
 
-                    b.Property<string>("ExchangeName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("ExchangeShortName")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                    b.Property<int>("ExchangeId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("InformationLastUpdatedTime")
                         .HasColumnType("datetime2");
@@ -680,6 +731,8 @@ namespace Qlarissa.Infrastructure.Migrations
                     b.Property<string>("Symbol")
                         .IsRequired()
                         .HasColumnType("nvarchar(450)");
+
+                    b.HasIndex("ExchangeId");
 
                     b.HasIndex("Symbol")
                         .IsUnique()
@@ -844,6 +897,17 @@ namespace Qlarissa.Infrastructure.Migrations
                     b.Navigation("Currency");
                 });
 
+            modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.ExchangeHistory", b =>
+                {
+                    b.HasOne("Qlarissa.Infrastructure.DB.Entities.Exchange", "Exchange")
+                        .WithMany()
+                        .HasForeignKey("ExchangeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Exchange");
+                });
+
             modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.Holdings.Holding", b =>
                 {
                     b.HasOne("Qlarissa.Infrastructure.DB.Entities.Portfolio", null)
@@ -975,6 +1039,17 @@ namespace Qlarissa.Infrastructure.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase", b =>
+                {
+                    b.HasOne("Qlarissa.Infrastructure.DB.Entities.Exchange", "Exchange")
+                        .WithMany()
+                        .HasForeignKey("ExchangeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Exchange");
                 });
 
             modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.Holdings.Holding", b =>

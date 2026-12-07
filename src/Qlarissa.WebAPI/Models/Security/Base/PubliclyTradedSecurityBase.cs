@@ -4,9 +4,7 @@ namespace Qlarissa.WebAPI.Models.Security.Base;
 
 public abstract class PubliclyTradedSecurityBase : SecurityBase
 {
-    public string ExchangeName { get; set; } = string.Empty;
-
-    public string ExchangeShortName { get; set; } = string.Empty;
+    public Exchange Exchange { get; set; }
 
     public string Symbol { get; set; } = string.Empty;
 
@@ -23,12 +21,11 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     protected static void FromDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity, PubliclyTradedSecurityBase webApiModel)
     {
         SecurityBase.FromDomainEntity(domainEntity, webApiModel);
-        webApiModel.ExchangeName = domainEntity.ExchangeName;
-        webApiModel.ExchangeShortName = domainEntity.ExchangeShortName;
+        webApiModel.Exchange = Exchange.FromDomainEntity(domainEntity.Exchange);
         webApiModel.Symbol = domainEntity.Symbol;
         webApiModel.Price = domainEntity.Price;
         webApiModel.PriceLastUpdatedTime = domainEntity.PriceLastUpdatedTime;
-        webApiModel.LastCompleteUpdateTime = domainEntity.InformationLastUpdatedTime;
+        webApiModel.LastCompleteUpdateTime = domainEntity.InformationLastUpdatedTimeUtc;
         webApiModel.PriceHistory = domainEntity.PriceHistory.Select(DailyPrice.FromDomainEntity).ToList();
         webApiModel.PriceHistoryAsTotalReturns = domainEntity.PriceHistoryAsTotalReturns.Select(TotalReturnPoint.FromDomainEntity).ToList();
     }

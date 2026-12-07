@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Qlarissa.Application.Interfaces.Authorization;
 using Qlarissa.Application.Repositories;
+using Qlarissa.WebAPI.Authentication;
 using Qlarissa.Infrastructure.Authorization;
 using Qlarissa.Infrastructure.DB;
 using Qlarissa.Infrastructure.DB.Repositories;
@@ -149,6 +150,13 @@ public class Program
         builder.Services.AddScoped<IWatchlistRepository, WatchlistRepository>();
         builder.Services.AddScoped<Application.Interfaces.IWatchlistManager, Application.WatchlistManager>();
 
+        builder.Services.AddOptions<Application.Settings.ExchangeHistoryOptions>()
+            .Bind(configuration.GetSection(Application.Settings.ExchangeHistoryOptions.SectionName))
+            .Validate(options => options.IsValid, "ExchangeHistory configuration contains an invalid limit.")
+            .ValidateOnStart();
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<Application.Settings.ExchangeHistoryOptions>>().Value);
+        builder.Services.AddScoped<IExchangeRepository, ExchangeRepository>();
+        builder.Services.AddScoped<Application.Interfaces.IExchangeManager, Application.ExchangeManager>();
         builder.Services.AddScoped<ISettingsRepository, SettingsRepository>();
         builder.Services.AddScoped<Application.Interfaces.ISettingsManager, Application.SettingsManager>();
 
@@ -220,6 +228,12 @@ public class Program
                     }
                 };
             });
+
+        var serviceApiKey = new ServiceApiKeyOptions { ApiKey = configuration[$"{ServiceApiKeyOptions.SectionName}:ApiKey"] };
+        if (!serviceApiKey.IsValid)
+            throw new InvalidOperationException($"Configure {ServiceApiKeyOptions.SectionName}:ApiKey with a secret of at least {ServiceApiKeyOptions.MinimumKeyBytes} UTF-8 bytes, or leave it unset to disable service endpoints.");
+        builder.Services.AddAuthentication()
+            .AddScheme<ServiceApiKeyOptions, ServiceApiKeyAuthenticationHandler>(ServiceApiKeyOptions.SchemeName, options => options.ApiKey = serviceApiKey.ApiKey);
 
         var allowedFrontendOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
         if (allowedFrontendOrigins.Length == 0)

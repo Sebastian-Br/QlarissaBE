@@ -40,11 +40,12 @@ public class SecurityGetHttpTests
         {
             Id = 42,
             Currency = new Domain.Currency(),
+            Exchange = new Domain.Securities.Exchange { Id = 1, Name = "NasdaqGS", ShortName = "NMS" },
             PriceHistory = new[] { 1, 2, 3 }.Select(day => new DailyPrice { Date = new DateOnly(2025, 1, day), Average = 10 + day }).ToArray()
         };
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityFromCacheAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(security);
-        var totalReturnCached = new Stock { Id = 42, Currency = security.Currency, PriceHistory = [] };
+        var totalReturnCached = new Stock { Id = 42, Currency = security.Currency, Exchange = security.Exchange, PriceHistory = [] };
         totalReturnCached.PriceHistoryAsTotalReturns = TotalReturnCalculator.CalculateWithBase100(security);
         repository.Setup(repo => repo.GetSecurityAsTotalReturnFromCacheAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(totalReturnCached);
         var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>());

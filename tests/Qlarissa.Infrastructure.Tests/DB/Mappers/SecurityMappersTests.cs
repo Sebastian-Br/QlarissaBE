@@ -1,4 +1,4 @@
-﻿using Qlarissa.Infrastructure.DB.Entities.Base;
+using Qlarissa.Infrastructure.DB.Entities.Base;
 using Qlarissa.Infrastructure.DB.Entities.MarketData;
 
 namespace Qlarissa.Infrastructure.Tests.DB.Mappers;
@@ -100,6 +100,7 @@ public class SecurityMappersTests
     {
         Infrastructure.DB.Entities.Stock dbEntity = new() { Id = 7, Name = "Microsoft", ShortName = "Microsoft Corp.",
             CurrencyId = 10, Currency = new() { Id = 10, Symbol = "USD", Name = "US Dollar" },
+            Exchange = new() { Id = 3, Name = "NasdaqGS", ShortName = "NMS" },
             Symbol = "MSFT", Price = 500, PriceLastUpdatedTime = new(2025, 1, 15), PriceHistoryLastDataPointDate = new(2025, 1, 1),
         };
 
@@ -224,6 +225,7 @@ public class SecurityMappersTests
             Name = "iShares S&P500",
             CurrencyId = 10,
             Currency = new() { Id = 10, Symbol = "USD", Name = "US Dollar" },
+            Exchange = new() { Id = 3, Name = "NasdaqGS", ShortName = "NMS" },
             Symbol = "ETFSymbol",
             Price = 666.6,
             PriceLastUpdatedTime = new(2025, 1, 15),
@@ -327,6 +329,7 @@ public class SecurityMappersTests
             Name = "Microsoft",
             CurrencyId = 10,
             Currency = new() { Id = 10, Symbol = "USD", Name = "US Dollar" },
+            Exchange = new() { Id = 3, Name = "NasdaqGS", ShortName = "NMS" },
             Symbol = "MSFT",
             Price = 555.5,
             PriceLastUpdatedTime = new(2025, 1, 15),

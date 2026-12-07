@@ -34,6 +34,7 @@ public class SecurityOrderingTests
         var db = new ETF
         {
             Currency = new Infrastructure.DB.Entities.Currency { Symbol = "USD" },
+            Exchange = new() { Id = 3, Name = "NasdaqGS", ShortName = "NMS" },
             PriceHistory = [DbPrice(3), DbPrice(1), DbPrice(2)],
             DividendPayouts = [new() { PayoutDate = new DateOnly(2025, 1, 3) }, new() { PayoutDate = new DateOnly(2025, 1, 2) }],
             Splits = [new() { Date = new DateOnly(2025, 1, 3) }, new() { Date = new DateOnly(2025, 1, 2) }]

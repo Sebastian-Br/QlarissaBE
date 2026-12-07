@@ -4,14 +4,12 @@ namespace Qlarissa.Domain.Securities.Base;
 
 public abstract class PubliclyTradedSecurityBase : SecurityBase
 {
-    public string ExchangeName { get; set; } = string.Empty;
-
-    public string ExchangeShortName { get; set; } = string.Empty;
-
     /// <summary>
     /// e.g. MSFT for Microsoft.
     /// </summary>
     public string Symbol { get; set; } = string.Empty;
+
+    public Exchange Exchange { get; set; }
 
     public IReadOnlyList<DailyPrice> PriceHistory {  get; set; } = [];
 
@@ -45,5 +43,5 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     /// <summary>
     /// DateTime at which information (like the BusinessSummary, NetExpense ratio, etc.) were last updated, excluding the Price and price/split/dividend histories.
     /// </summary>
-    public DateTime InformationLastUpdatedTime { get; set; }
+    public DateTime InformationLastUpdatedTimeUtc { get; set; }
 }
