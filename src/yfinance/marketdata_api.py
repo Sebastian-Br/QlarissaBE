@@ -56,8 +56,8 @@ def get_security_data():
             # Convert pandas Timestamp objects to JSON-compatible strings.
             history["Date"] = history["Date"].dt.strftime("%Y-%m-%d")
 
-            # Convert NaN/NaT to None.
-            history = history.where(history.notna(), None)
+            # Float columns must be converted to object before replacing NaN.
+            history = history.astype(object).where(history.notna(), "NaN")
 
             history_data = history.to_dict(orient="records")
         else:

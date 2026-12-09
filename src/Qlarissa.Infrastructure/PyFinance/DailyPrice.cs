@@ -2,6 +2,7 @@
 
 namespace Qlarissa.Infrastructure.PyFinance;
 
+[JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.AllowNamedFloatingPointLiterals)]
 public class DailyPrice
 {
     public DateOnly Date { get; set; }
