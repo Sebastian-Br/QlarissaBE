@@ -282,6 +282,10 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
             if (string.IsNullOrWhiteSpace(data.Id))
                 return;
 
+            // Yahoo occasionally sends 0 when no price update has actually taken place.
+            if (data.Price == 0)
+                return;
+
             var symbol = data.Id.Trim().ToUpperInvariant();
             var timestamp = ConvertYahooTimestamp(data.Time);
 
