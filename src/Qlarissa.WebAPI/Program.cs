@@ -13,6 +13,7 @@ using Qlarissa.Infrastructure.DB.Repositories;
 using Qlarissa.Infrastructure.PyFinance;
 using Qlarissa.Infrastructure.PyFinance.Options;
 using Qlarissa.WebAPI.LivePrices;
+using Qlarissa.WebAPI.PythonServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -85,6 +86,7 @@ public class Program
     public static void Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+        // Machine-specific settings (e.g. PythonServices:PythonExecutable) live in this git-ignored file.
         var configuration = builder.Configuration;
 
         // Add services to the container.
@@ -161,6 +163,7 @@ public class Program
         builder.Services.AddScoped<Application.Interfaces.ISettingsManager, Application.SettingsManager>();
 
         builder.Services.Configure<PyFinanceOptions>(configuration.GetSection("PyFinance"));
+        builder.Services.AddPythonServices(configuration);
 
         builder.Services.AddHttpClient("PyFinanceSearch", (sp, client) =>
         {

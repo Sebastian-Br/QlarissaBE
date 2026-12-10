@@ -482,3 +482,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Machine-specific backend settings (python path etc.)
+appsettings.Local.json

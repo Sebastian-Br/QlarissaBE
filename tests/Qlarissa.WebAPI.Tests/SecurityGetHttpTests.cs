@@ -51,6 +51,7 @@ public class SecurityGetHttpTests
         var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>());
 
         var builder = WebApplication.CreateBuilder();
+        builder.Configuration["PythonServices:Enabled"] = "false"; // these hosts never supervise Python
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(users.Object);
         builder.Services.AddSingleton(settings.Object);

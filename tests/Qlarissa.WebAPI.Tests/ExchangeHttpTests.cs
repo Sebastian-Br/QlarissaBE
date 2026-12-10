@@ -30,6 +30,7 @@ public class ExchangeHttpTests
     private static async Task<(WebApplication App, HttpClient Client)> StartAsync(Mock<IExchangeRepository> repository, string? apiKey = Key)
     {
         var builder = WebApplication.CreateBuilder();
+        builder.Configuration["PythonServices:Enabled"] = "false"; // these hosts never supervise Python
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(repository.Object);
         builder.Services.AddSingleton(new ExchangeHistoryOptions());

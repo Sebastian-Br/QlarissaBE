@@ -82,5 +82,6 @@ if __name__ == "__main__":
     app.run(
         host="127.0.0.1",
         port=7001,
-        debug=True
+        debug=True,
+        use_reloader=False  # the reloader would spawn an unowned child; supervision needs a single process
     )

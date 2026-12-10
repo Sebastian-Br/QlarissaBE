@@ -25,7 +25,7 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
         [FromBody] RecordMarketStateRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.ObservedAtUtc is { } observed && observed.Offset != TimeSpan.Zero)
+        if (request.ObservedAtUtc is DateTimeOffset observed && observed.Offset != TimeSpan.Zero)
             return Problem("observedAtUtc must be UTC (offset 0).", statusCode: StatusCodes.Status400BadRequest);
 
         var result = await _exchangeManager.RecordMarketStateAsync(
