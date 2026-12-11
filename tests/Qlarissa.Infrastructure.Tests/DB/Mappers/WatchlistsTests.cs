@@ -12,7 +12,6 @@ public sealed class WatchlistsTests
             Id = 1,
             Name = "My Watchlist",
             IsPinned = true,
-            PinPosition = 1,
             TrackedChangeDurationTradingDays = 5,
         };
 
@@ -25,7 +24,6 @@ public sealed class WatchlistsTests
         Assert.Equal(domainWatchlist.IsPrimary, entityWatchlist.IsPrimary);
         Assert.Equal(domainWatchlist.IsSecondary, entityWatchlist.IsSecondary);
         Assert.Equal(domainWatchlist.IsPinned, entityWatchlist.IsPinned);
-        Assert.Equal(domainWatchlist.PinPosition, entityWatchlist.PinPosition);
         Assert.Equal(domainWatchlist.TrackedChangeDurationTradingDays, entityWatchlist.TrackedChangeDurationTradingDays);
         Assert.Empty(entityWatchlist.WatchedSecurities); // WatchedSecurities should not be mapped in this method
     }
@@ -39,7 +37,6 @@ public sealed class WatchlistsTests
             UserId = "user123",
             Name = "My Watchlist",
             IsPinned = true,
-            PinPosition = 1,
             TrackedChangeDurationTradingDays = 5,
             WatchedSecurities = new List<Infrastructure.DB.Entities.Watchlists.WatchedSecurity>
             {
@@ -59,7 +56,6 @@ public sealed class WatchlistsTests
         Assert.Equal(entityWatchlist.IsPrimary, domainWatchlistMinimal.IsPrimary);
         Assert.Equal(entityWatchlist.IsSecondary, domainWatchlistMinimal.IsSecondary);
         Assert.Equal(entityWatchlist.IsPinned, domainWatchlistMinimal.IsPinned);
-        Assert.Equal(entityWatchlist.PinPosition, domainWatchlistMinimal.PinPosition);
         Assert.Equal(entityWatchlist.TrackedChangeDurationTradingDays, domainWatchlistMinimal.TrackedChangeDurationTradingDays);
     }
 }

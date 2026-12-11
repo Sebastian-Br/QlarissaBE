@@ -13,7 +13,6 @@ public sealed class WatchlistsTests
             IsPrimary = true,
             IsSecondary = false,
             IsPinned = true,
-            PinPosition = 2,
             TrackedChangeDurationTradingDays = 5
         };
 
@@ -25,7 +24,6 @@ public sealed class WatchlistsTests
         Assert.Equal(domainWatchlist.IsPrimary, apiModel.IsPrimary);
         Assert.Equal(domainWatchlist.IsSecondary, apiModel.IsSecondary);
         Assert.Equal(domainWatchlist.IsPinned, apiModel.IsPinned);
-        Assert.Equal(domainWatchlist.PinPosition, apiModel.PinPosition);
         Assert.Equal(domainWatchlist.TrackedChangeDurationTradingDays, apiModel.TrackedChangeDurationTradingDays);
     }
 
@@ -37,7 +35,6 @@ public sealed class WatchlistsTests
             Id = 1,
             Name = "My Watchlist",
             IsPinned = true,
-            PinPosition = 2,
             TrackedChangeDurationTradingDays = 5,
             WatchedSecurities =
             [
@@ -54,7 +51,6 @@ public sealed class WatchlistsTests
         Assert.Equal(domainWatchlist.Id, apiModel.Id);
         Assert.Equal(domainWatchlist.Name, apiModel.Name);
         Assert.Equal(domainWatchlist.IsPinned, apiModel.IsPinned);
-        Assert.Equal(domainWatchlist.PinPosition, apiModel.PinPosition);
         Assert.Equal(domainWatchlist.TrackedChangeDurationTradingDays, apiModel.TrackedChangeDurationTradingDays);
         Assert.NotEmpty(apiModel.WatchedSecurities);
         var apiWatchedSecurity = apiModel.WatchedSecurities.First();
@@ -75,7 +71,6 @@ public sealed class WatchlistsTests
             IsPrimary = true,
             IsSecondary = false,
             IsPinned = true,
-            PinPosition = 2,
             TrackedChangeDurationTradingDays = 5,
         };
         var domainEntity = apiModel.ToDomainEntity();
@@ -85,7 +80,6 @@ public sealed class WatchlistsTests
         Assert.Equal(apiModel.IsPrimary, domainEntity.IsPrimary);
         Assert.Equal(apiModel.IsSecondary, domainEntity.IsSecondary);
         Assert.Equal(apiModel.IsPinned, domainEntity.IsPinned);
-        Assert.Equal(apiModel.PinPosition, domainEntity.PinPosition);
         Assert.Equal(apiModel.TrackedChangeDurationTradingDays, domainEntity.TrackedChangeDurationTradingDays);
     }
 

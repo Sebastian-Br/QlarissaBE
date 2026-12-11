@@ -32,7 +32,6 @@ public sealed class PinnedWatchlistsControllerTests
             Id = 12,
             Name = "Long term",
             IsPinned = true,
-            PinPosition = 3,
             WatchedSecurities =
             [
                 new WatchedSecurity
@@ -56,66 +55,11 @@ public sealed class PinnedWatchlistsControllerTests
         var returnedWatchlist = Assert.Single(response);
 
         Assert.Equal(domainWatchlist.Id, returnedWatchlist.Id);
-        Assert.Equal(domainWatchlist.PinPosition, returnedWatchlist.PinPosition);
         var returnedSecurity = Assert.Single(returnedWatchlist.WatchedSecurities);
         Assert.Equal("EXM", returnedSecurity.Symbol);
         Assert.Equal("USD", returnedSecurity.CurrencySymbol);
         watchlistManager.Verify(
             manager => manager.GetPinnedWatchlistsAsync("user-1", It.IsAny<CancellationToken>()),
             Times.Once);
-    }
-
-    [Fact]
-    public async Task UpdatePinnedWatchlistOrderAsync_RejectsDuplicateIds()
-    {
-        var userManager = new Mock<IQlarissaUserManager>();
-        var watchlistManager = new Mock<IWatchlistManager>();
-        var controller = CreateController(userManager, watchlistManager);
-
-        var result = await controller.UpdatePinnedWatchlistOrderAsync([12, 12], CancellationToken.None);
-
-        Assert.IsType<BadRequestResult>(result);
-        watchlistManager.Verify(
-            manager => manager.UpdatePinnedWatchlistOrderAsync(
-                It.IsAny<IReadOnlyList<int>>(),
-                It.IsAny<string>(),
-                It.IsAny<CancellationToken>()),
-            Times.Never);
-    }
-
-    [Fact]
-    public async Task UpdatePinnedWatchlistOrderAsync_UsesAuthenticatedUser()
-    {
-        var userManager = new Mock<IQlarissaUserManager>();
-        var watchlistManager = new Mock<IWatchlistManager>();
-        watchlistManager
-            .Setup(manager => manager.UpdatePinnedWatchlistOrderAsync(
-                It.Is<IReadOnlyList<int>>(ids => ids.SequenceEqual(new[] { 12, 15 })),
-                "user-1",
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-        var controller = CreateController(userManager, watchlistManager);
-
-        var result = await controller.UpdatePinnedWatchlistOrderAsync([12, 15], CancellationToken.None);
-
-        Assert.IsType<NoContentResult>(result);
-    }
-
-    [Fact]
-    public async Task UpdatePinnedWatchlistOrderAsync_RejectsIdsOutsideUsersPinnedLists()
-    {
-        var userManager = new Mock<IQlarissaUserManager>();
-        var watchlistManager = new Mock<IWatchlistManager>();
-        watchlistManager
-            .Setup(manager => manager.UpdatePinnedWatchlistOrderAsync(
-                It.IsAny<IReadOnlyList<int>>(),
-                "user-1",
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-        var controller = CreateController(userManager, watchlistManager);
-
-        var result = await controller.UpdatePinnedWatchlistOrderAsync([12, 15], CancellationToken.None);
-
-        Assert.IsType<BadRequestResult>(result);
     }
 }

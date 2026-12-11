@@ -43,7 +43,6 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
         dbEntity.IsPrimary = watchlist.IsPrimary;
         dbEntity.IsSecondary = watchlist.IsSecondary;
         dbEntity.IsPinned = watchlist.IsPinned;
-        dbEntity.PinPosition = watchlist.PinPosition;
         dbEntity.TrackedChangeDurationTradingDays = watchlist.TrackedChangeDurationTradingDays;
 
         await _context.SaveChangesAsync();
@@ -62,7 +61,6 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
                 IsPrimary = w.IsPrimary,
                 IsSecondary = w.IsSecondary,
                 IsPinned = w.IsPinned,
-                PinPosition = w.PinPosition,
                 TrackedChangeDurationTradingDays = w.TrackedChangeDurationTradingDays,
                 WatchedSecurities = w.WatchedSecurities.Select(ws => new Domain.Watchlists.WatchedSecurity()
                 {
@@ -133,7 +131,6 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
                 IsPrimary = w.IsPrimary,
                 IsSecondary = w.IsSecondary,
                 IsPinned = w.IsPinned,
-                PinPosition = w.PinPosition,
                 TrackedChangeDurationTradingDays = w.TrackedChangeDurationTradingDays
             })
             .ToListAsync();
@@ -145,6 +142,7 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
     {
         var domainWatchlists = await _context.Watchlists
             .Where(w => w.UserId == userId && w.IsPinned)
+            .OrderBy(w => w.Id)
             .Include(w => w.WatchedSecurities)
             .Select(w => new Domain.Watchlists.Watchlist()
             {
@@ -153,7 +151,6 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
                 IsPrimary = w.IsPrimary,
                 IsSecondary = w.IsSecondary,
                 IsPinned = w.IsPinned,
-                PinPosition = w.PinPosition,
                 TrackedChangeDurationTradingDays = w.TrackedChangeDurationTradingDays,
                 WatchedSecurities = w.WatchedSecurities.Select(ws => new Domain.Watchlists.WatchedSecurity()
                 {
@@ -171,34 +168,5 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
             .ToListAsync(cancellationToken);
 
         return domainWatchlists;
-    }
-
-    public async Task<bool> UpdatePinnedWatchlistOrderAsync(
-        IReadOnlyList<int> orderedWatchlistIds,
-        string userId,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(orderedWatchlistIds);
-
-        var pinnedWatchlists = await _context.Watchlists
-            .Where(w => w.UserId == userId && w.IsPinned)
-            .ToListAsync(cancellationToken);
-
-        if (pinnedWatchlists.Count != orderedWatchlistIds.Count
-            || orderedWatchlistIds.Distinct().Count() != orderedWatchlistIds.Count
-            || pinnedWatchlists.Any(watchlist => !orderedWatchlistIds.Contains(watchlist.Id)))
-        {
-            return false;
-        }
-
-        var positions = orderedWatchlistIds
-            .Select((watchlistId, index) => new { WatchlistId = watchlistId, Position = index + 1 })
-            .ToDictionary(item => item.WatchlistId, item => item.Position);
-
-        foreach (var watchlist in pinnedWatchlists)
-            watchlist.PinPosition = positions[watchlist.Id];
-
-        await _context.SaveChangesAsync(cancellationToken);
-        return true;
     }
 }

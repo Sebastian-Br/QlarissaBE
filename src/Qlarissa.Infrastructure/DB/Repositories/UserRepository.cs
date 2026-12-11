@@ -27,7 +27,6 @@ public sealed class UserRepository(UserManager<Domain.QlarissaUser> userManager,
             {
                 Name = "Primary",
                 IsPinned = true,
-                PinPosition = 1,
                 TrackedChangeDurationTradingDays = 1
             }, user.Id);
 
@@ -35,7 +34,6 @@ public sealed class UserRepository(UserManager<Domain.QlarissaUser> userManager,
             {
                 Name = "Secondary",
                 IsPinned = true,
-                PinPosition = 2,
                 TrackedChangeDurationTradingDays = 5
             }, user.Id);
 

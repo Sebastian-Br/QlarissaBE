@@ -17,8 +17,6 @@ public sealed class Watchlist
 
     public bool IsPinned { get; set; }
 
-    public int PinPosition { get; set; }
-
     public int TrackedChangeDurationTradingDays { get; set; } = 1;
 
     public ICollection<WatchedSecurity> WatchedSecurities { get; set; } = [];
@@ -34,7 +32,6 @@ public sealed class Watchlist
             IsPrimary = domainWatchlist.IsPrimary,
             IsSecondary = domainWatchlist.IsSecondary,
             IsPinned = domainWatchlist.IsPinned,
-            PinPosition = domainWatchlist.PinPosition,
             TrackedChangeDurationTradingDays = domainWatchlist.TrackedChangeDurationTradingDays
         };
     }
@@ -49,7 +46,6 @@ public sealed class Watchlist
             IsPrimary = IsPrimary,
             IsSecondary = IsSecondary,
             IsPinned = IsPinned,
-            PinPosition = PinPosition,
             TrackedChangeDurationTradingDays = TrackedChangeDurationTradingDays,
         };
     }
