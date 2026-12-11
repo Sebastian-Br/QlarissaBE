@@ -12,8 +12,6 @@ public class WatchlistMinimal
 
     public bool IsPinned { get; set; }
 
-    public int PinPosition { get; set; }
-
     public int TrackedChangeDurationTradingDays { get; set; }
 
     public static WatchlistMinimal FromDomainEntity(Domain.Watchlists.WatchlistMinimal domainWatchlist)
@@ -25,7 +23,6 @@ public class WatchlistMinimal
             IsPrimary = domainWatchlist.IsPrimary,
             IsSecondary = domainWatchlist.IsSecondary,
             IsPinned = domainWatchlist.IsPinned,
-            PinPosition = domainWatchlist.PinPosition,
             TrackedChangeDurationTradingDays = domainWatchlist.TrackedChangeDurationTradingDays
         };
     }
@@ -39,7 +36,6 @@ public class WatchlistMinimal
             IsPrimary = IsPrimary,
             IsSecondary = IsSecondary,
             IsPinned = IsPinned,
-            PinPosition = PinPosition,
             TrackedChangeDurationTradingDays = TrackedChangeDurationTradingDays
         };
     }

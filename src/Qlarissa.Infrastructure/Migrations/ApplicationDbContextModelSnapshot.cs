@@ -681,9 +681,6 @@ namespace Qlarissa.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("PinPosition")
-                        .HasColumnType("int");
-
                     b.Property<int>("TrackedChangeDurationTradingDays")
                         .HasColumnType("int");
 

@@ -11,7 +11,6 @@ public sealed class Watchlist : WatchlistMinimal
             Id = domainWatchlist.Id,
             Name = domainWatchlist.Name,
             IsPinned = domainWatchlist.IsPinned,
-            PinPosition = domainWatchlist.PinPosition,
             TrackedChangeDurationTradingDays = domainWatchlist.TrackedChangeDurationTradingDays,
             WatchedSecurities = domainWatchlist.WatchedSecurities.Select(WatchedSecurity.FromDomainEntity).ToList()
         };
