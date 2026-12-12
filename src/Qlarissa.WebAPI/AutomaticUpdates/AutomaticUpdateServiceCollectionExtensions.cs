@@ -27,7 +27,6 @@ public static class AutomaticUpdateServiceCollectionExtensions
         services.AddSingleton<IUpdateScopeFactory, Qlarissa.Infrastructure.ServiceUpdateScopeFactory>();
         services.AddSingleton<AutomaticSecurityUpdateRunner>();
         services.AddSingleton<AlwaysOpenExchangeUpdater>();
-        services.AddSingleton<AlwaysOpenUpdateScheduler>();
         services.AddSingleton<ExchangeTransitionOutboxProcessor>();
         if (configuration.GetValue("AutomaticSecurityUpdates:Enabled", true))
             services.AddHostedService<AutomaticSecurityUpdateHostedService>();

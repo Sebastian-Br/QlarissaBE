@@ -10,25 +10,21 @@ using Qlarissa.Domain.Securities;
 
 namespace Qlarissa.Application.Tests;
 
-internal sealed class FakeScopeFactory : IUpdateScopeFactory
+/// <summary>A DI scope factory resolving the mocked services; every scope resolves the same mocks.</summary>
+internal sealed class FakeScopeFactory : IUpdateScopeFactory, IUpdateScope
 {
-    public Mock<ISecurityManager> Manager { get; } = new();
+    public Mock<ISecurityManager> Manager { get; } = new(); public ISecurityManager? ManagerOverride { get; set; }
     public Mock<ISecurityRepository> Securities { get; } = new();
     public Mock<IExchangeRepository> Exchanges { get; } = new();
     public Mock<IExchangeTransitionOutboxRepository> Outbox { get; } = new();
 
-    public IUpdateScope CreateScope() => new Scope(this);
-
-    private sealed class Scope(FakeScopeFactory f) : IUpdateScope
-    {
-        public ISecurityManager SecurityManager => f.Manager.Object;
-        public ISecurityRepository Securities => f.Securities.Object;
-        public IExchangeRepository Exchanges => f.Exchanges.Object;
-        public IExchangeTransitionOutboxRepository Outbox => f.Outbox.Object;
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
+    public IUpdateScope CreateScope() => this;
+    ISecurityManager IUpdateScope.Manager => ManagerOverride ?? Manager.Object;
+    ISecurityRepository IUpdateScope.Securities => Securities.Object;
+    IExchangeRepository IUpdateScope.Exchanges => Exchanges.Object;
+    IExchangeTransitionOutboxRepository IUpdateScope.Outbox => Outbox.Object;
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
-
 public class AutomaticUpdateOrchestrationTests
 {
     private static readonly AutomaticSecurityUpdateOptions Options = new() { BatchSize = 2 };
@@ -86,7 +82,7 @@ public class AutomaticUpdateOrchestrationTests
     }
 
     [Fact]
-    public async Task Runner_NeverRunsTwoUpdatesConcurrently()
+    public async Task Runner_UpdatesOfDistinctSecuritiesAreIndependent()
     {
         var (scopes, _, runner, _) = Create();
         var running = 0;
@@ -94,16 +90,57 @@ public class AutomaticUpdateOrchestrationTests
         scopes.Manager.Setup(m => m.UpdateSecurityAsync(It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
-                maxRunning = Math.Max(maxRunning, Interlocked.Increment(ref running));
-                await Task.Delay(20);
+                var now = Interlocked.Increment(ref running);
+                int seen;
+                while ((seen = maxRunning) < now && Interlocked.CompareExchange(ref maxRunning, now, seen) != seen) { }
+                await Task.Delay(50);
                 Interlocked.Decrement(ref running);
                 return Result.Ok();
             });
 
         await Task.WhenAll(Enumerable.Range(1, 5).Select(i => runner.UpdateAsync(i, null, default)));
-        Assert.Equal(1, maxRunning);
+        Assert.True(maxRunning > 1, "distinct securities must not be serialized by a global gate");
     }
 
+    [Fact]
+    public async Task SameSecurity_ManualAndAutomaticUpdatesAreSerializedWhileOthersProceed()
+    {
+        var (scopes, net, runner, _) = Create();
+        net.Setup(n => n.IsOnlineAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var inside = new Dictionary<int, int>();
+        var maxInside = new Dictionary<int, int>();
+        var entered1 = new TaskCompletionSource();
+        var release1 = new TaskCompletionSource();
+        var repo = new Mock<ISecurityRepository>();
+        repo.Setup(r => r.GetSecuritySymbolAndPriceHistoryLastDataPointDateAsync(It.IsAny<int>()))
+            .Returns(async (int id) =>
+            {
+                lock (inside) { inside[id] = inside.GetValueOrDefault(id) + 1; maxInside[id] = Math.Max(maxInside.GetValueOrDefault(id), inside[id]); }
+                if (id == 1) { entered1.TrySetResult(); await release1.Task; }
+                lock (inside) inside[id]--;
+                return new ISecurityRepository.SecuritySymbolAndLastDataPointDate("S" + id, new DateOnly(2026, 1, 1));
+            });
+        var client = new Mock<Qlarissa.Application.Interfaces.ExternalAPI.IMarketDataClient>();
+        client.Setup(c => c.GetSecurityWithHistoryFromDateAsync(It.IsAny<string>(), It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string s, DateOnly _, CancellationToken _) => new Stock { Symbol = s, PriceHistory = [] });
+        var manager = SecurityManagerTests.CreateManager(repo.Object, client.Object, net.Object, new SecurityUpdateLock());
+        scopes.ManagerOverride = manager;
+
+        var manual = manager.UpdateSecurityAsync(1, null, default); // e.g. the manual POST, holding the lock for security 1
+        await entered1.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var automatic1 = runner.UpdateAsync(1, new OutboxProgress(5), default); // outbox path, same security
+        var automatic2 = runner.UpdateAsync(2, null, default); // another security
+
+        Assert.Equal(SecurityUpdateOutcome.NoNewHistory, await automatic2.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Task.Delay(100);
+        Assert.False(automatic1.IsCompleted);
+        lock (inside) Assert.Equal(1, inside[1]);
+
+        release1.SetResult();
+        await manual.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(SecurityUpdateOutcome.NoNewHistory, await automatic1.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, maxInside[1]);
+    }
     [Fact]
     public async Task Outbox_ProcessesInBatches_ResumesFromCursor_AndCompletesRecord()
     {
@@ -290,10 +327,9 @@ public class AutomaticUpdateOrchestrationTests
                 return new List<ExchangeStateSummary>();
             });
         var updater = new AlwaysOpenExchangeUpdater(scopes, runner, net.Object, Options, NullLogger<AlwaysOpenExchangeUpdater>.Instance, time);
-        var scheduler = new AlwaysOpenUpdateScheduler(updater, Options, NullLogger<AlwaysOpenUpdateScheduler>.Instance, time);
         using var cts = new CancellationTokenSource();
 
-        var run = scheduler.RunAsync(cts.Token);
+        var run = updater.RunAsync(cts.Token);
         await WaitFor(() => evaluations.Count == 1);
         Assert.Equal(time.GetUtcNow(), evaluations[0]); // immediate, despite the failure the loop continues
 

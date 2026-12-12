@@ -50,8 +50,10 @@ can be disabled with `AutomaticSecurityUpdates:Enabled=false`. All other setting
   never replayed. An exchange qualifies when no non-`REGULAR` state applied in the last 5 days: a single longstanding `REGULAR` row proves it;
   an exchange whose history is younger than the window is treated as always-open provisionally while its latest state is `REGULAR` and no
   non-`REGULAR` state was seen. A first and only non-`REGULAR` observation triggers nothing. History dates are not used for eligibility.
-- **One at a time:** automatic updates run sequentially, and a per-security in-process lock is shared with manual
-  `POST` updates, so the same security is never updated concurrently.
+- **Per-security locking:** a per-security in-process lock (`ISecurityUpdateLock`, taken in `SecurityManager.UpdateSecurityAsync` around
+  the whole read/fetch/write/outbox-progress operation) is shared by manual `POST`, interval and outbox updates, so the same security is
+  never updated concurrently. There is no global gate: updates of distinct securities may overlap (e.g. the interval run and the outbox
+  worker), while each exchange's securities are still processed sequentially. Every unit of work uses its own DI scope.
 - **Offline handling:** `NetworkConnectivityMonitor` probes `ConnectivityProbeUrl` (any HTTP response counts as reachable). Evaluations
   pause while offline and resume on connectivity; network failures during an update are retried with bounded backoff
   (`RetryInitialDelay` to `RetryMaxDelay`). A manual update during an outage returns `503`. An unreachable local Python service is treated

@@ -6,7 +6,7 @@ namespace Qlarissa.Application.Updates;
 
 /// <summary>Runs the interval fallback and the exchange-transition outbox worker for the lifetime of the (single) backend instance.</summary>
 public sealed class AutomaticSecurityUpdateHostedService(
-    AlwaysOpenUpdateScheduler scheduler,
+    AlwaysOpenExchangeUpdater updater,
     ExchangeTransitionOutboxProcessor outbox,
     AutomaticSecurityUpdateOptions options,
     ILogger<AutomaticSecurityUpdateHostedService> logger) : BackgroundService
@@ -20,7 +20,7 @@ public sealed class AutomaticSecurityUpdateHostedService(
     {
         try
         {
-            await scheduler.RunAsync(stoppingToken);
+            await updater.RunAsync(stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
