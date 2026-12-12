@@ -129,14 +129,7 @@ public class Program
         .AddDefaultTokenProviders();
 
         builder.Services.AddSignalR();
-        builder.Services.Configure<LivePriceOptions>(builder.Configuration.GetSection("LivePrices"));
-        builder.Services.AddSingleton<YahooLivePriceService>();
-        builder.Services.AddSingleton<Application.Interfaces.ExternalAPI.ILivePriceService>(s => s.GetRequiredService<YahooLivePriceService>());
-        builder.Services.AddHostedService(s => s.GetRequiredService<YahooLivePriceService>());
-        builder.Services.AddSingleton<LivePriceBroadcaster>();
-
-        builder.Services.AddHostedService(
-            sp => sp.GetRequiredService<LivePriceBroadcaster>());
+        builder.Services.AddLivePrices(builder.Configuration);
 
         builder.Services.AddScoped<IJwtService, JwtService>();
 

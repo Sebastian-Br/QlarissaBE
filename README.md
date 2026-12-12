@@ -65,6 +65,10 @@ can be disabled with `AutomaticSecurityUpdates:Enabled=false`. All other setting
 - **Limitations:** a transition log is not proof of uninterrupted connectivity; daily prices carry no UTC time; a crash after an external
   call but before its result is stored can repeat that call; only one backend instance is supported.
 
+## Live prices
+
+Live prices (Yahoo WebSocket worker plus SignalR broadcaster) are controlled by `LivePrices:Enabled` in appsettings (default `true`). When `false`, neither background service is registered or started, so there is no external socket and no symbol scan; `ILivePriceService` is still provided (`DisabledLivePriceService`): subscriptions are ignored and latest prices are always empty. `BatchInterval`, `InitialReconnectDelay` and `MaximumReconnectDelay` only apply when enabled.
+
 ## Split handling in incremental updates
 
 Incremental updates fetch only history after the stored `PriceHistoryLastDataPointDate`; stored prices and payouts are never refetched.
