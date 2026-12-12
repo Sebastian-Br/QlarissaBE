@@ -296,6 +296,285 @@ public sealed class AutomaticUpdateLocalDbTests : IAsyncLifetime
         Assert.Equal(0, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
         Assert.NotEqual(id, otherId);
     }
+    private static Qlarissa.Domain.Securities.MarketData.Split Split(int day, double ratio) => new() { Date = new DateOnly(2026, 1, day), SplitRatio = ratio };
+
+    private static Qlarissa.Domain.Securities.MarketData.DividendPayout Payout(int day, double amount) => new() { PayoutDate = new DateOnly(2026, 1, day), PayoutAmount = amount };
+
+    private ZiggyCreatures.Caching.Fusion.FusionCache _cache = new(new ZiggyCreatures.Caching.Fusion.FusionCacheOptions());
+
+    private SecurityRepository NewCachedRepository(ApplicationDbContext ctx) => new(
+        Microsoft.Extensions.Logging.Abstractions.NullLogger<SecurityRepository>.Instance, _cache, ctx);
+
+    private async Task<int> SeedSplitSecurityAsync(bool etf = false)
+    {
+        await SeedAsync("NMS", 0);
+        await using var ctx = NewContext();
+        var currencyId = await ctx.Set<Infrastructure.DB.Entities.Currency>().Select(c => c.Id).FirstAsync();
+        var stock = DomainStock("AAA", currencyId, 1, 2);
+        Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase toAdd = stock;
+        if (etf)
+        {
+            toAdd = new Qlarissa.Domain.Securities.ETF
+            {
+                Symbol = "AAA", Name = "AAA", ShortName = "AAA", ISIN = "isin", Currency = stock.Currency, Exchange = stock.Exchange, Price = 1,
+                PriceHistory = stock.PriceHistory, DistributionEvents = [Payout(2, 4)]
+            };
+        }
+        else
+        {
+            stock.DividendPayouts = [Payout(2, 4)];
+        }
+        Assert.True((await NewCachedRepository(ctx).AddSecurityAsync(toAdd, default)).IsSuccess);
+        return await ctx.Set<Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase>().Select(s => s.Id).SingleAsync();
+    }
+
+    private Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase SplitUpdate(int id, bool etf, int[] priceDays, double[] averages, Qlarissa.Domain.Securities.MarketData.Split[] splits, Qlarissa.Domain.Securities.MarketData.DividendPayout[]? payouts = null)
+    {
+        var prices = priceDays.Select((d, i) => new Qlarissa.Domain.Securities.MarketData.DailyPrice { Date = new DateOnly(2026, 1, d), Average = averages[i], Open = averages[i], Close = averages[i], High = averages[i], Low = averages[i] }).ToList();
+        var currency = new Qlarissa.Domain.Currency { Id = 1, Symbol = "X", Name = "X" };
+        var exchange = new Qlarissa.Domain.Securities.Exchange { Name = "NMS name", ShortName = "NMS" };
+        if (etf)
+            return new Qlarissa.Domain.Securities.ETF { Id = id, Symbol = "AAA", Name = "AAA", ShortName = "AAA", ISIN = "isin", Currency = currency, Exchange = exchange, Price = 1, PriceHistory = prices, Splits = splits, DistributionEvents = payouts?.ToList() ?? [] };
+        return new Qlarissa.Domain.Securities.Stock { Id = id, Symbol = "AAA", Name = "AAA", ShortName = "AAA", ISIN = "isin-AAA", Currency = currency, Exchange = exchange, Price = 1, PriceHistory = prices, Splits = splits, DividendPayouts = payouts?.ToList() ?? [] };
+    }
+
+    private async Task<(Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase s, List<double> averages, List<double> payouts, List<(int day, double ratio)> splits)> ReadSplitStateAsync(int id)
+    {
+        await using var read = NewContext();
+        var s = await read.Set<Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase>().Include(x => x.PriceHistory).Include(x => x.DividendPayouts).Include(x => x.Splits).SingleAsync(x => x.Id == id);
+        return (s, s.PriceHistory.OrderBy(p => p.Date).Select(p => p.Average).ToList(), s.DividendPayouts.OrderBy(p => p.PayoutDate).Select(p => p.PayoutAmount).ToList(),
+            s.Splits.OrderBy(p => p.Date).Select(p => (p.Date.Day, p.SplitRatio)).ToList());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SplitOnlyUpdate_AdjustsStoredPricesAndPayoutsOnce_KeepsMarkerAndTimestamp_AndReplayIsANoOp(bool etf)
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync(etf);
+        var before = (await ReadSplitStateAsync(id)).s;
+        await using (var ctx = NewContext())
+            await NewCachedRepository(ctx).GetSecurityFromCacheAsync(id, default); // populate the cache
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await using var ctx = NewContext();
+            var result = await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, etf, [], [], [Split(5, 2)]), default);
+            if (attempt == 0)
+                Assert.True(result.IsSuccess);
+            else
+                Assert.True(result.HasError<Application.Updates.NoNewHistoryError>());
+        }
+
+        var (after, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([5.5, 6.0], averages);
+        Assert.Equal([2.0], payouts);
+        Assert.Equal([(5, 2.0)], splits);
+        Assert.Equal(before.PriceHistoryLastDataPointDate, after.PriceHistoryLastDataPointDate);
+        Assert.Equal(before.LastUpdatedTimeUtc, after.LastUpdatedTimeUtc);
+        Assert.Equal(before.PriceLastUpdatedTime, after.PriceLastUpdatedTime);
+        await using var cacheCtx = NewContext();
+        var cached = await NewCachedRepository(cacheCtx).GetSecurityFromCacheAsync(id, default);
+        Assert.Equal([5.5, 6.0], cached!.PriceHistory.Select(p => p.Average));
+    }
+
+    [Fact]
+    public async Task FinalRowArrivingAfterSplitOnlyUpdate_DoesNotAdjustAgainOrAlterIncomingRows()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)]), default)).IsSuccess);
+        var afterSplit = (await ReadSplitStateAsync(id)).s.LastUpdatedTimeUtc;
+
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [5], [6.5], [Split(5, 2)], [Payout(5, 1)]), default)).IsSuccess);
+
+        var (s, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([5.5, 6.0, 6.5], averages);
+        Assert.Equal([2.0, 1.0], payouts);
+        Assert.Equal([(5, 2.0)], splits);
+        Assert.Equal(new DateOnly(2026, 1, 5), s.PriceHistoryLastDataPointDate);
+        Assert.True(s.LastUpdatedTimeUtc > afterSplit);
+    }
+
+    [Fact]
+    public async Task MultipleSplitsCompound_AndAreAppliedWithNewPricesAtomically()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [6], [3.0], [Split(4, 2), Split(5, 3)]), default)).IsSuccess);
+
+        var (s, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal(new[] { 11.0 / 6, 12.0 / 6, 3.0 }, averages);
+        Assert.Equal(new[] { 4.0 / 6 }, payouts);
+        Assert.Equal([(4, 2.0), (5, 3.0)], splits);
+        Assert.Equal(new DateOnly(2026, 1, 6), s.PriceHistoryLastDataPointDate);
+    }
+
+    [Fact]
+    public async Task ConflictingRatioForRecordedSplit_FailsAndChangesNothing()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)]), default)).IsSuccess);
+
+        await using (var ctx = NewContext())
+        {
+            var result = await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [6], [9.0], [Split(5, 3)]), default);
+            Assert.True(result.IsFailed);
+            Assert.False(result.HasError<Application.Updates.NoNewHistoryError>());
+        }
+
+        var (_, averages, _, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([5.5, 6.0], averages);
+        Assert.Equal([(5, 2.0)], splits);
+    }
+
+    [Fact]
+    public async Task SplitOnlyUpdate_WhenTheWriteFails_RollsBackAdjustmentsSplitAndCursor()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+        {
+            ctx.Set<Infrastructure.DB.Entities.MarketData.DividendPayout>().Add(new() { SecurityId = id, PayoutDate = new DateOnly(2026, 1, 9), PayoutAmount = 1 });
+            await ctx.SaveChangesAsync();
+        }
+
+        // The incoming payout collides with the stored payout on 2026-01-09 (unique security/date) when SaveChanges runs.
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)], [Payout(9, 5)]), default)).IsFailed);
+
+        var (_, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([11.0, 12.0], averages);
+        Assert.Equal([4.0, 1.0], payouts);
+        Assert.Empty(splits);
+    }
+    [Fact]
+    public async Task ReverseSplit_MultipliesStoredPricesAndPayouts()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 0.1)]), default)).IsSuccess);
+
+        var (_, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal(new[] { 110.0, 120.0 }, averages.Select(a => Math.Round(a, 9)));
+        Assert.Equal(new[] { 40.0 }, payouts.Select(a => Math.Round(a, 9)));
+        Assert.Equal([(5, 0.1)], splits);
+    }
+
+    [Fact]
+    public async Task MixedHistoryWithNewSplit_RestatedStoredRowsReplaceAdjustedOnes_WithoutDoubleAdjustment()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [2, 5], [6.25, 6.5], [Split(5, 2)], [Payout(2, 1.5)]), default)).IsSuccess);
+
+        var (s, averages, payouts, _) = await ReadSplitStateAsync(id);
+        Assert.Equal([5.5, 6.25, 6.5], averages);
+        Assert.Equal([1.5], payouts);
+        Assert.Equal(new DateOnly(2026, 1, 5), s.PriceHistoryLastDataPointDate);
+    }
+
+    [Fact]
+    public async Task OldRowsWithoutANewSplit_AndDuplicateIncomingSplitEvents_FailWithoutChanges()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [2, 5], [6.0, 7.0], []), default)).IsFailed);
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [5], [7.0], [Split(5, 2), Split(5, 3)]), default)).IsFailed);
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, -2)]), default)).IsFailed);
+
+        var (s, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([11.0, 12.0], averages);
+        Assert.Equal([4.0], payouts);
+        Assert.Empty(splits);
+        Assert.Equal(new DateOnly(2026, 1, 2), s.PriceHistoryLastDataPointDate);
+    }
+
+    [Fact]
+    public async Task SplitOnlyWithOutbox_CommitsAdjustmentAndCursorTogether_ThenReplayIsNoNewHistory()
+    {
+        if (!_available) return;
+        var (id, _, outboxId) = await SeedSecuritiesWithOutboxAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)]), default, new Application.Updates.OutboxProgress(outboxId))).IsSuccess);
+
+        var (s, averages, _, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([5.5, 6.0], averages);
+        Assert.Equal([(5, 2.0)], splits);
+        Assert.Equal(new DateOnly(2026, 1, 2), s.PriceHistoryLastDataPointDate);
+        await using (var read = NewContext())
+            Assert.Equal(id, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
+
+        await using var ctx2 = NewContext();
+        var replay = await NewCachedRepository(ctx2).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)]), default, new Application.Updates.OutboxProgress(outboxId));
+        Assert.True(replay.HasError<Application.Updates.NoNewHistoryError>());
+        Assert.Equal([5.5, 6.0], (await ReadSplitStateAsync(id)).averages);
+    }
+
+    [Fact]
+    public async Task SplitOnlyWithOutbox_WhenTheWriteFails_RollsBackAdjustmentSplitAndCursor()
+    {
+        if (!_available) return;
+        var (id, _, outboxId) = await SeedSecuritiesWithOutboxAsync();
+        await using (var ctx = NewContext())
+        {
+            ctx.Set<Infrastructure.DB.Entities.MarketData.DividendPayout>().Add(new() { SecurityId = id, PayoutDate = new DateOnly(2026, 1, 9), PayoutAmount = 1 });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)], [Payout(9, 5)]), default, new Application.Updates.OutboxProgress(outboxId))).IsFailed);
+
+        var (_, averages, payouts, splits) = await ReadSplitStateAsync(id);
+        Assert.Equal([11.0, 12.0], averages);
+        Assert.Equal([1.0], payouts);
+        Assert.Empty(splits);
+        await using var read = NewContext();
+        Assert.Equal(0, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
+    }
+
+    [Theory]
+    [InlineData(2.0)]
+    [InlineData(0.1)]
+    public async Task TotalReturn_AfterSplitOnlyUpdateAndNewPrice_EqualsTheSeriesOfUnsplitData(double ratio)
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        // Old basis: 11, 12 with payout 4 on day 2. After a split the new price 13/ratio continues the series without a jump.
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(4, ratio)]), default)).IsSuccess);
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [5], [13.0 / ratio], [Split(4, ratio)], [Payout(5, 1.0 / ratio)]), default)).IsSuccess);
+
+        await using var read = NewContext();
+        var stored = await NewCachedRepository(read).GetSecurityAsync(id, default);
+        var actual = Application.TotalReturnCalculator.CalculateWithBase100(stored!);
+
+        var unsplit = new Qlarissa.Domain.Securities.Stock
+        {
+            PriceHistory = [.. new[] { (1, 11.0), (2, 12.0), (5, 13.0) }.Select(x => new Qlarissa.Domain.Securities.MarketData.DailyPrice { Date = new DateOnly(2026, 1, x.Item1), Average = x.Item2 })],
+            DividendPayouts = [Payout(2, 4), Payout(5, 1)]
+        };
+        var expected = Application.TotalReturnCalculator.CalculateWithBase100(unsplit);
+
+        Assert.Equal(expected.Count, actual.Count);
+        for (var i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal(expected[i].Date, actual[i].Date);
+            Assert.Equal(expected[i].Value, actual[i].Value, 6);
+        }
+    }
     [Fact]
     public async Task MigratedSchema_HasRenamedColumnOutboxTable_AndNoPendingModelChanges()
     {

@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Infrastructure.PyFinance.Options;
@@ -44,16 +44,23 @@ public class PyFinanceClient(IHttpClientFactory httpClientFactory, IOptions<PyFi
 
         if (resultDto.Info.MarketState == "REGULAR" && resultDto.History.Count > 0)
         {
+            // The unfinished row's price and payout are not final, but a split on it is already a fact.
+            resultDto.DroppedSplitRows.Add(resultDto.History[^1]);
             resultDto.History.RemoveAt(resultDto.History.Count - 1);
         }
 
+        // Non-finite split values are deliberately not filtered here: they must reach the domain validation and fail the request.
         resultDto.History.RemoveAll(price =>
         {
             if (double.IsFinite(price.High) && double.IsFinite(price.Low) && double.IsFinite(price.Open)
-                && double.IsFinite(price.Close) && double.IsFinite(price.Dividends) && double.IsFinite(price.StockSplits))
+                && double.IsFinite(price.Close) && double.IsFinite(price.Dividends))
             {
                 return false;
             }
+
+            // The price and payout of the row are unusable, but a split on it is still an event and must not be lost or hidden.
+            if (price.StockSplits != 0)
+                resultDto.DroppedSplitRows.Add(price);
 
             logger.LogWarning("Discarding non-finite history entry for {TickerSymbol} on {Date}", tickerSymbol, price.Date);
             return true;

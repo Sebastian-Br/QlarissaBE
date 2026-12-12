@@ -6,7 +6,7 @@ namespace Qlarissa.Domain.Securities;
 /// <summary>
 /// Value invariants that persisted/cached securities must satisfy so that consumers (e.g. total-return calculation, which divides by
 /// the Average price) need not re-validate: every Average is finite and strictly greater than 0, every payout is finite and not
-/// negative, and dates are unique. Ordering is enforced by the repository, not checked here.
+/// negative, every split ratio is finite and strictly greater than 0, and dates are unique. Ordering is enforced by the repository, not checked here.
 /// </summary>
 public static class SecurityHistoryValidator
 {
@@ -32,8 +32,24 @@ public static class SecurityHistoryValidator
                 errors.Add($"There is more than one payout entry for {payout.PayoutDate:yyyy-MM-dd}.");
         }
 
+        var splitDates = new HashSet<DateOnly>();
+        foreach (var split in GetSplits(security))
+        {
+            if (!double.IsFinite(split.SplitRatio) || split.SplitRatio <= 0)
+                errors.Add($"The split ratio on {split.Date:yyyy-MM-dd} is {split.SplitRatio}, but it must be a finite number greater than 0.");
+            if (!splitDates.Add(split.Date))
+                errors.Add($"There is more than one split entry for {split.Date:yyyy-MM-dd}.");
+        }
+
         return errors;
     }
+
+    public static IEnumerable<Split> GetSplits(PubliclyTradedSecurityBase security) => security switch
+    {
+        Stock stock => stock.Splits,
+        ETF etf => etf.Splits,
+        _ => []
+    };
 
     private static IEnumerable<DividendPayout> GetPayouts(PubliclyTradedSecurityBase security) => security switch
     {

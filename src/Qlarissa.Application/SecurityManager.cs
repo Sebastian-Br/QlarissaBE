@@ -141,11 +141,11 @@ public sealed class SecurityManager(
             return Result.Fail($"Security with ticker symbol '{symbolWithLastDataPointDate.Symbol}' could not be fetched from the external API.");
         }
 
-        if (domainEntity.PriceHistory.Count == 0)
+        // A split after the marker is a meaningful change even without a new final price; whether it is new is decided against the stored splits.
+        if (!domainEntity.PriceHistory.Any(p => p.Date > lastDate) && !Domain.Securities.SecurityHistoryValidator.GetSplits(domainEntity).Any(s => s.Date > lastDate))
         {
             return Result.Fail(new NoNewHistoryError($"The external API returned no price history after {lastDate:yyyy-MM-dd} for security with ID '{id}'; nothing was updated."));
         }
-
         domainEntity.Id = id;
         return await _securityRepository.UpdateSecurityAsync(domainEntity, cancellationToken, progress);
     }

@@ -1,10 +1,20 @@
-﻿namespace Qlarissa.Infrastructure.PyFinance;
+namespace Qlarissa.Infrastructure.PyFinance;
 
 public class Security
 {
     public SecurityInformation Info { get; set; }
 
     public List<DailyPrice> History { get; set; }
+
+    /// <summary>Split events of the unfinished (still REGULAR) last row the client dropped; the event is real even though that row's price and payout are not final.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<DailyPrice> DroppedSplitRows { get; } = [];
+
+    // Zero is the provider's "no event" value; anything else (including negative or non-finite) is passed on so the domain validation rejects it. Duplicate dates are not merged either.
+    private IEnumerable<Domain.Securities.MarketData.Split> GetSplits() => History.Concat(DroppedSplitRows)
+        .Where(h => h.StockSplits != 0)
+        .Select(h => new Domain.Securities.MarketData.Split { Date = h.Date, SplitRatio = h.StockSplits })
+        .OrderBy(x => x.Date);
 
     /// <summary>
     /// Set for some ETFs/Stocks, usually US ones. Not set for Cryptocurrencies or CurrencyPairs.
@@ -35,13 +45,7 @@ public class Security
                     PayoutAmount = x.Dividends
                 })
                 .OrderBy(x => x.PayoutDate).ToList(),
-                Splits = History.Where(h => h.StockSplits > 0)
-                .Select(x => new Domain.Securities.MarketData.Split
-                {
-                    Date = x.Date,
-                    SplitRatio = x.StockSplits
-                })
-                .OrderBy(x => x.Date).ToList()
+                Splits = GetSplits().ToList()
             };
             domainEntity = stock;
         } else if (Info.QuoteType == QuoteType.ETF)
@@ -60,13 +64,7 @@ public class Security
                     PayoutAmount = x.Dividends
                 })
                 .OrderBy(x => x.PayoutDate).ToList(),
-                Splits = History.Where(h => h.StockSplits > 0)
-                .Select(x => new Domain.Securities.MarketData.Split
-                {
-                    Date = x.Date,
-                    SplitRatio = x.StockSplits
-                })
-                .OrderBy(x => x.Date).ToList()
+                Splits = GetSplits().ToList()
             };
             domainEntity = etf;
         } else if (Info.QuoteType == QuoteType.Cryptocurrency)

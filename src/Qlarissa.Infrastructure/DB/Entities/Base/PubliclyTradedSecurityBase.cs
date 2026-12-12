@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Qlarissa.Infrastructure.DB.Entities.MarketData;
 
@@ -44,7 +44,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         dbEntity.Price = domainEntity.Price;
         dbEntity.PriceLastUpdatedTime = domainEntity.PriceLastUpdatedTime;
         var orderedPrices = domainEntity.PriceHistory.OrderBy(x => x.Date).ToList();
-        dbEntity.PriceHistoryLastDataPointDate = orderedPrices.Last().Date;
+        dbEntity.PriceHistoryLastDataPointDate = orderedPrices.LastOrDefault()?.Date ?? default;
         dbEntity.LastUpdatedTimeUtc = domainEntity.LastUpdatedTimeUtc;
         dbEntity.PriceHistory = orderedPrices.Select(x => DailyPrice.FromDomainEntity(x, domainEntity)).ToList();
     }
@@ -86,9 +86,27 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         };
     }
 
-    internal void UpdateFromDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity)
+    /// <summary>
+    /// Merges an incremental fetch. Splits are identified by their stored records; a split-only fetch (no price after
+    /// <see cref="PriceHistoryLastDataPointDate"/>) adjusts the stored history but leaves the marker, price and timestamps alone.
+    /// Throws <see cref="InvalidOperationException"/> before modifying anything when the incoming data is inconsistent.
+    /// </summary>
+    internal SecurityUpdateKind UpdateFromDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity)
     {
         var incomingDbEntity = FromDomainEntity(domainEntity);
+        var hasNewPrice = incomingDbEntity.PriceHistory.Any(p => p.Date > PriceHistoryLastDataPointDate);
+
+        if (!hasNewPrice)
+        {
+            var applied = this switch
+            {
+                Stock => IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"Stock {Name}"),
+                ETF => IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"ETF {Name}"),
+                _ => 0
+            };
+            return applied > 0 ? SecurityUpdateKind.SplitsOnly : SecurityUpdateKind.NoChange;
+        }
+
         Name = incomingDbEntity.Name;
         ShortName = incomingDbEntity.ShortName;
         Symbol = incomingDbEntity.Symbol;
@@ -113,15 +131,10 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         var now = DateTime.UtcNow;
         PriceLastUpdatedTime = now;
         LastUpdatedTimeUtc = now;
-
-        if (incomingDbEntity.PriceHistory.Any())
-        {
-            // this must be set last because the derived types' .UpdateFromDbEntity use this property.
-            PriceHistoryLastDataPointDate = incomingDbEntity.PriceHistory.Last().Date;
-        }
+        PriceHistoryLastDataPointDate = incomingDbEntity.PriceHistory.Max(p => p.Date);
+        return SecurityUpdateKind.Full;
     }
 }
-
 public class PubliclyTradedSecurityBaseConfiguration : IEntityTypeConfiguration<PubliclyTradedSecurityBase>
 {
     public void Configure(EntityTypeBuilder<PubliclyTradedSecurityBase> builder)

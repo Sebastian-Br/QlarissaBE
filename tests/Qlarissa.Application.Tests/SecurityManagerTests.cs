@@ -86,6 +86,57 @@ public class SecurityManagerTests
     }
 
     [Theory]
+    [InlineData("2025-01-10")]
+    [InlineData("2025-01-09", "2025-01-10")]
+    public async Task UpdateSecurityAsync_OnlyOlderOrEqualHistory_IsRejectedBeforeAnyWrite(params string[] dates)
+    {
+        var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
+        client.Setup(c => c.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 11), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Stock { Symbol = "TEST", PriceHistory = dates.Select(d => new Qlarissa.Domain.Securities.MarketData.DailyPrice { Date = DateOnly.Parse(d) }).ToList() });
+
+        var result = await manager.UpdateSecurityAsync(1, new Updates.OutboxProgress(5), CancellationToken.None);
+
+        Assert.True(result.HasError<Updates.NoNewHistoryError>());
+        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Never);
+        repo.Verify(r => r.GetSecurityFromCacheAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateSecurityAsync_MixedHistoryWithNewSplit_PassesOriginalHistoryUnchanged()
+    {
+        var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
+        client.Setup(c => c.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 11), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [new Qlarissa.Domain.Securities.MarketData.Split { Date = new DateOnly(2025, 1, 12) }], PriceHistory = new[] { "2025-01-09", "2025-01-10", "2025-01-11", "2025-01-12" }.Select(d => new Qlarissa.Domain.Securities.MarketData.DailyPrice { Date = DateOnly.Parse(d) }).ToList() });
+        Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase? written = null;
+        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()))
+            .Callback((Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase s, CancellationToken _, Updates.OutboxProgress? _) => written = s)
+            .ReturnsAsync(FluentResults.Result.Ok());
+
+        var result = await manager.UpdateSecurityAsync(1, null, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new[] { new DateOnly(2025, 1, 9), new DateOnly(2025, 1, 10), new DateOnly(2025, 1, 11), new DateOnly(2025, 1, 12) }, written!.PriceHistory.Select(p => p.Date));
+        Assert.Single(((Stock)written).Splits);
+    }
+
+    [Fact]
+    public async Task UpdateSecurityAsync_SplitOnlyHistory_ReachesTheRepository_WhileOldSplitsAreRejected()
+    {
+        var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
+        var split = (int day) => new Qlarissa.Domain.Securities.MarketData.Split { Date = new DateOnly(2025, 1, day), SplitRatio = 2 };
+        client.SetupSequence(c => c.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 11), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [split(11)], PriceHistory = [] })
+            .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [split(10)], PriceHistory = [] });
+        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()))
+            .ReturnsAsync(FluentResults.Result.Ok());
+
+        Assert.True((await manager.UpdateSecurityAsync(1, null, CancellationToken.None)).IsSuccess);
+        Assert.True((await manager.UpdateSecurityAsync(1, null, CancellationToken.None)).HasError<Updates.NoNewHistoryError>());
+
+        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Once);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task UpdateSecurityAsync_InvalidLastDate_FailsWithoutCallingUpstream(bool max)

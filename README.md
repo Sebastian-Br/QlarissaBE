@@ -65,6 +65,14 @@ can be disabled with `AutomaticSecurityUpdates:Enabled=false`. All other setting
 - **Limitations:** a transition log is not proof of uninterrupted connectivity; daily prices carry no UTC time; a crash after an external
   call but before its result is stored can repeat that call; only one backend instance is supported.
 
+## Split handling in incremental updates
+
+Incremental updates fetch only history after the stored `PriceHistoryLastDataPointDate`; stored prices and payouts are never refetched.
+- Provider basis: yfinance (`auto_adjust=False`) returns OHLC and dividends on the current split-adjusted basis, so a split that is not yet stored means all stored prices/payouts (dated before the split) are on the old basis. They are divided by the split ratio (`Stock Splits` value, e.g. 2 for 2-for-1, 0.1 for 1:10 reverse), in date order for multiple splits, in the same transaction that stores the split and any new rows. Incoming rows are never adjusted.
+- Splits are identified by the stored (date, ratio) record, so replays are no-ops; the same date with another ratio, or an unrecorded split dated on/before the marker, fails the update without changes.
+- A split on a still-unfinished REGULAR final row is kept (price and payout of that row are dropped). A split-only update keeps `PriceHistoryLastDataPointDate` and `LastUpdatedTimeUtc`; the later final row is then added normally.
+- Limitations: Yahoo's dividend split adjustment has been reported as inconsistent (yfinance issue #307; yfinance applies best-effort repairs), and only one live sample was checked (NVDA 10:1 split on 2024-06-10: OHLC and the 2024-03-05 dividend 0.004 returned adjusted); this is not a guarantee. Invalid split values (negative, non-finite, duplicate dates) are rejected by validation instead of being filtered; 0 means no event. On a new split, incoming rows dated at or before the marker that restate stored rows replace them after adjustment (as before); other old rows fail the update. Data from splits missed before this feature is not repaired. Single backend instance only.
+
 ## TODO:
 
 Add overview over backend architecture, important endpoints, setup, database layout, etc.

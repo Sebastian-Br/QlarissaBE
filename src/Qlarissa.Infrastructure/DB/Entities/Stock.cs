@@ -1,4 +1,4 @@
-﻿using Qlarissa.Infrastructure.DB.Entities.Base;
+using Qlarissa.Infrastructure.DB.Entities.Base;
 using Qlarissa.Infrastructure.DB.Entities.MarketData;
 
 namespace Qlarissa.Infrastructure.DB.Entities;
@@ -61,77 +61,6 @@ public sealed class Stock : PubliclyTradedSecurityBase
         TargetMeanPrice = incomingDbEntity.TargetMeanPrice;
         RecommendationMean = incomingDbEntity.RecommendationMean;
 
-        if (incomingDbEntity.Splits.Any(split => split.Date > PriceHistoryLastDataPointDate))
-        {
-            // Update existing price history.
-            var existingPriceHistory = PriceHistory.ToDictionary(dailyPrice => dailyPrice.Date);
-            foreach (var incomingPrice in incomingDbEntity.PriceHistory)
-            {
-                if (existingPriceHistory.TryGetValue(incomingPrice.Date, out var existingPrice))
-                {
-                    existingPrice.UpdateFromDbEntity(incomingPrice);
-                }
-                else
-                {
-                    if (incomingPrice.Date <= PriceHistoryLastDataPointDate)
-                    {
-                        throw new InvalidOperationException($"Incoming price history for Stock {Name} contains an entry for {incomingPrice.Date:yyyy-MM-dd}, attempting to insert entries before or at {PriceHistoryLastDataPointDate:yyyy-MM-dd}.");
-                    }
-
-                    PriceHistory.Add(incomingPrice);
-                }
-            }
-
-            var existingDividendHistory = DividendPayouts.ToDictionary(dp => dp.PayoutDate);
-            foreach (var incomingPayout in incomingDbEntity.DividendPayouts)
-            {
-                if (existingDividendHistory.TryGetValue(incomingPayout.PayoutDate, out var existingDp))
-                {
-                    existingDp.UpdateFromDbEntity(incomingPayout);
-                }
-                else
-                {
-                    if (incomingPayout.PayoutDate <= PriceHistoryLastDataPointDate)
-                    {
-                        throw new InvalidOperationException($"Incoming dividend history for Stock {Name} contains an entry for {incomingPayout.PayoutDate:yyyy-MM-dd}, attempting to insert entries before or at {PriceHistoryLastDataPointDate:yyyy-MM-dd}.");
-                    }
-
-                    DividendPayouts.Add(incomingPayout);
-                }
-            }
-
-            // history and splits are updated at the same time, we can trust that no new splits occur before PriceHistoryLastDataPointDate
-            var newSplits = incomingDbEntity.Splits.Where(split => split.Date > PriceHistoryLastDataPointDate);
-            foreach (var newSplit in newSplits)
-            {
-                Splits.Add(newSplit);
-            }
-        }
-        else // No new splits - just add new data instead of updating existing history.
-        {
-            // collections are ordered by repository, it suffices to check the first element
-            if (incomingDbEntity.PriceHistory.FirstOrDefault()?.Date <= PriceHistoryLastDataPointDate
-                || incomingDbEntity.DividendPayouts.FirstOrDefault()?.PayoutDate <= PriceHistoryLastDataPointDate
-                || incomingDbEntity.Splits.FirstOrDefault()?.Date <= PriceHistoryLastDataPointDate)
-            {
-                // We expect only new data to be present in the incoming entity.
-                throw new InvalidOperationException("Incoming history is attempting to update existing entries, but no new splits have occurred.");
-            }
-
-            foreach (var price in incomingDbEntity.PriceHistory)
-            {
-                PriceHistory.Add(price);
-            }
-
-            foreach (var dividend in incomingDbEntity.DividendPayouts)
-            {
-                DividendPayouts.Add(dividend);
-            }
-
-            foreach (var split in incomingDbEntity.Splits)
-            {
-                Splits.Add(split);
-            }
-        }
+        IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"Stock {Name}");
     }
 }

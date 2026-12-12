@@ -16,7 +16,6 @@ public class PyFinanceClientTests
     [InlineData("Open")]
     [InlineData("Close")]
     [InlineData("Dividends")]
-    [InlineData("Stock Splits")]
     public async Task GetSecurityWithHistory_DiscardsNaNInAnyHistoryField(string field)
     {
         var invalid = Price("2025-01-02").Replace($"\"{field}\": 1", $"\"{field}\": \"NaN\"");
@@ -29,7 +28,7 @@ public class PyFinanceClientTests
         Assert.Equal(new[] { new DateOnly(2025, 1, 1), new DateOnly(2025, 1, 3) }, security.PriceHistory.Select(p => p.Date));
         var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(security);
         Assert.Equal(2, stock.DividendPayouts.Count);
-        Assert.Equal(2, stock.Splits.Count());
+        Assert.Equal(3, stock.Splits.Count()); // the discarded row's split event is kept
         var warning = Assert.Single(logger.Warnings);
         Assert.Contains("TEST", warning);
         Assert.Contains("2025", warning);
@@ -68,6 +67,76 @@ public class PyFinanceClientTests
         Assert.NotNull(security);
         Assert.Equal(new DateOnly(2025, 1, 1), Assert.Single(security.PriceHistory).Date);
         Assert.Single(logger.Warnings);
+    }
+
+    [Theory]
+    [InlineData("-2")]
+    [InlineData("\"NaN\"")]
+    [InlineData("\"Infinity\"")]
+    public async Task GetSecurityWithHistory_InvalidSplitValuesAreNotDiscardedAndFailDomainValidation(string splitValue)
+    {
+        var invalid = Price("2025-01-02").Replace("\"Stock Splits\": 1", $"\"Stock Splits\": {splitValue}");
+        var client = CreateClient(Response("POST", Price("2025-01-01"), invalid), new RecordingLogger());
+
+        var security = await client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None);
+
+        var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(security);
+        Assert.Equal(2, stock.Splits.Count());
+        Assert.Contains(Qlarissa.Domain.Securities.SecurityHistoryValidator.GetErrors(stock), e => e.Contains("split ratio on 2025-01-02"));
+    }
+
+    [Theory]
+    [InlineData("High")]
+    [InlineData("Dividends")]
+    public async Task GetSecurityWithHistory_SplitOnRowWithNonFinitePriceOrPayoutIsKeptWithoutThatRowsPrice(string field)
+    {
+        var row = Price("2025-01-02").Replace($"\"{field}\": 1", $"\"{field}\": \"NaN\"").Replace("\"Stock Splits\": 1", "\"Stock Splits\": 4");
+        var client = CreateClient(Response("POST", Price("2025-01-01"), row, Price("2025-01-03")), new RecordingLogger());
+
+        var security = await client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None);
+
+        var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(security);
+        Assert.Equal(new[] { new DateOnly(2025, 1, 1), new DateOnly(2025, 1, 3) }, stock.PriceHistory.Select(p => p.Date));
+        Assert.Contains(stock.Splits, s => s.Date == new DateOnly(2025, 1, 2) && s.SplitRatio == 4);
+    }
+
+    [Fact]
+    public async Task GetSecurityWithHistory_InvalidSplitOnRowWithNonFinitePrice_ReachesValidation()
+    {
+        var row = Price("2025-01-02").Replace("\"High\": 1", "\"High\": \"NaN\"").Replace("\"Stock Splits\": 1", "\"Stock Splits\": -3");
+        var client = CreateClient(Response("POST", Price("2025-01-01"), row), new RecordingLogger());
+
+        var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(await client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None));
+
+        Assert.Contains(Qlarissa.Domain.Securities.SecurityHistoryValidator.GetErrors(stock), e => e.Contains("split ratio on 2025-01-02"));
+    }
+    [Fact]
+    public async Task GetSecurityWithHistory_ZeroSplitIsNoEvent_AndDuplicateDatesFromDroppedRowAreNotMerged()
+    {
+        string Row(string date, double splits) =>
+            $$"""{ "Date": "{{date}}", "High": 1, "Low": 1, "Open": 1, "Close": 1, "Dividends": 0, "Stock Splits": {{splits.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }""";
+        var client = CreateClient(Response("REGULAR", Row("2025-01-01", 0), Row("2025-01-02", 2), Row("2025-01-02", 3)), new RecordingLogger());
+
+        var security = await client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None);
+
+        var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(security);
+        Assert.Equal([2.0, 3.0], stock.Splits.Select(s => s.SplitRatio));
+        Assert.Contains(Qlarissa.Domain.Securities.SecurityHistoryValidator.GetErrors(stock), e => e.Contains("more than one split entry for 2025-01-02"));
+    }
+    [Fact]
+    public async Task GetSecurityWithHistory_OpenMarketKeepsSplitOfUnfinishedRowButNotItsPriceOrPayout()
+    {
+        string Row(string date, double dividends, double splits) =>
+            $$"""{ "Date": "{{date}}", "High": 1, "Low": 1, "Open": 1, "Close": 1, "Dividends": {{dividends.ToString(System.Globalization.CultureInfo.InvariantCulture)}}, "Stock Splits": {{splits.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }""";
+        var client = CreateClient(Response("REGULAR", Row("2025-01-01", 0, 0), Row("2025-01-02", 0.5, 2)), new RecordingLogger());
+
+        var security = await client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None);
+
+        var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(security);
+        Assert.Equal(new DateOnly(2025, 1, 1), Assert.Single(stock.PriceHistory).Date);
+        Assert.Empty(stock.DividendPayouts);
+        var split = Assert.Single(stock.Splits);
+        Assert.Equal((new DateOnly(2025, 1, 2), 2.0), (split.Date, split.SplitRatio));
     }
 
     [Fact]
