@@ -89,7 +89,7 @@ public class SecurityModelsTests
             Price = 102.7,
             PriceLastUpdatedTime = DateTime.UtcNow,
             // PriceHistoryLastDataPointDate = new DateOnly(2022, 8, 30), -- duplicated not required for presentation layer
-            InformationLastUpdatedTimeUtc = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc)
+            LastUpdatedTimeUtc = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc)
         };
 
         var apiModel = Models.Security.Base.PubliclyTradedSecurityBase.FromDomainEntity(domainEntity);
@@ -122,7 +122,7 @@ public class SecurityModelsTests
 
         Assert.Equal(domainEntity.Price, apiModel.Price);
         Assert.Equal(domainEntity.PriceLastUpdatedTime, apiModel.PriceLastUpdatedTime);
-        Assert.Equal(domainEntity.InformationLastUpdatedTimeUtc, apiModel.LastCompleteUpdateTime);
+        Assert.Equal(domainEntity.LastUpdatedTimeUtc, apiModel.LastUpdatedTimeUtc);
     }
 
     [Fact]
@@ -146,7 +146,7 @@ public class SecurityModelsTests
             Price = 102.7,
             PriceLastUpdatedTime = DateTime.UtcNow,
             // PriceHistoryLastDataPointDate = new DateOnly(2022, 8, 30), -- duplicated not required for presentation layer
-            InformationLastUpdatedTimeUtc = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc),
+            LastUpdatedTimeUtc = new DateTime(2022, 8, 30, 12, 0, 0, DateTimeKind.Utc),
             ISIN = "US1234567890",
             InvestorRelationsURL = "https://www.somecompany.com/investors",
             BusinessSummary = "Some Company is a leading acceptor of your cash.",
@@ -188,7 +188,7 @@ public class SecurityModelsTests
 
         Assert.Equal(domainEntity.Price, apiModel.Price);
         Assert.Equal(domainEntity.PriceLastUpdatedTime, apiModel.PriceLastUpdatedTime);
-        Assert.Equal(domainEntity.InformationLastUpdatedTimeUtc, apiModel.LastCompleteUpdateTime);
+        Assert.Equal(domainEntity.LastUpdatedTimeUtc, apiModel.LastUpdatedTimeUtc);
         Assert.Equal(domainEntity.ISIN, apiModel.ISIN);
         Assert.Equal(domainEntity.InvestorRelationsURL, apiModel.InvestorRelationsURL);
         Assert.Equal(domainEntity.BusinessSummary, apiModel.BusinessSummary);

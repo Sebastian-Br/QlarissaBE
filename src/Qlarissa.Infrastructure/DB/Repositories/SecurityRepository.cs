@@ -158,7 +158,7 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
     public Task<bool> SecurityExistsAsync(string tickerSymbol)
         => _context.Set<PubliclyTradedSecurityBase>().AnyAsync(s => s.Symbol == tickerSymbol);
 
-    public async Task<Result> UpdateSecurityAsync(Domain.Securities.Base.PubliclyTradedSecurityBase security, CancellationToken cancellationToken)
+    public async Task<Result> UpdateSecurityAsync(Domain.Securities.Base.PubliclyTradedSecurityBase security, CancellationToken cancellationToken, Application.Updates.OutboxProgress? progress = null)
     {
         var invalid = Domain.Securities.SecurityHistoryValidator.GetErrors(security);
         if (invalid.Count > 0)
@@ -182,6 +182,13 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
             // throws if incoming data attempts to update existing history incorrectly
             dbEntity.UpdateFromDomainEntity(security);
             dbEntity.Exchange = await GetOrUpdateExchangeAsync(security.Exchange, cancellationToken);
+            if (progress is not null)
+            {
+                // Same SaveChanges as the security update: success and durable progress commit together.
+                var entry = await _context.ExchangeTransitionOutbox.FirstOrDefaultAsync(e => e.Id == progress.OutboxId, cancellationToken);
+                if (entry is not null && entry.LastProcessedSecurityId < security.Id)
+                    entry.LastProcessedSecurityId = security.Id;
+            }
             await _context.SaveChangesAsync(cancellationToken);
             // Removes all security cache entries (full, basic), as well as cached watchedlists that watch this security.
             await cache.RemoveByTagAsync(Tag.Security(security.Id), token: cancellationToken);
@@ -192,6 +199,17 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
             _logger.LogError(ex, "Error updating security with ID {SecurityId}", security.Id);
             return Result.Fail($"Error updating security with ID {security.Id}.");
         }
+    }
+
+    public async Task<IReadOnlyList<int>> GetSecurityIdsOfExchangeAsync(int exchangeId, int afterSecurityId, int take, CancellationToken cancellationToken)
+    {
+        return await _context.Set<PubliclyTradedSecurityBase>()
+            .AsNoTracking()
+            .Where(s => s.ExchangeId == exchangeId && s.Id > afterSecurityId)
+            .OrderBy(s => s.Id)
+            .Take(take)
+            .Select(s => s.Id)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<IEnumerable<string>> GetAllSecuritySymbolsAsync()

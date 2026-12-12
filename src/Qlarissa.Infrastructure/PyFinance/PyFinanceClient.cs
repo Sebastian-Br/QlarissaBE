@@ -28,6 +28,12 @@ public class PyFinanceClient(IHttpClientFactory httpClientFactory, IOptions<PyFi
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityWithHistoryFromDateAsync(string tickerSymbol, DateOnly date, CancellationToken cancellationToken)
     {
         var response = await _marketDataClient.GetAsync($"security?symbol={Uri.EscapeDataString(tickerSymbol)}&startdate={date:yyyy-MM-dd}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable && await IsUpstreamUnavailableAsync(response, cancellationToken))
+        {
+            // marketdata_api.py reports transport failures towards Yahoo this way; surfaced like a connection failure (no status code).
+            throw new HttpRequestException($"The market data provider is unreachable from the local market data service (symbol {tickerSymbol}).", null, null);
+        }
+
         response.EnsureSuccessStatusCode();
         var resultDto = await response.Content.ReadFromJsonAsync<Security>(cancellationToken);
 
@@ -54,5 +60,21 @@ public class PyFinanceClient(IHttpClientFactory httpClientFactory, IOptions<PyFi
         });
 
         return resultDto.ToDomainEntity();
+    }
+
+    private static async Task<bool> IsUpstreamUnavailableAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var document = await System.Text.Json.JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("error_kind", out var kind)
+                && kind.ValueKind == System.Text.Json.JsonValueKind.String
+                && kind.GetString() == "upstream_unavailable";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
     }
 }

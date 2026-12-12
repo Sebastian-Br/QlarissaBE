@@ -2,6 +2,7 @@ using FluentResults;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
+using Qlarissa.Application.Updates;
 using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
 using Qlarissa.Domain.Settings.Graph;
@@ -12,8 +13,14 @@ public sealed class SecurityManager(
     ISecurityRepository securityRepository,
     ICurrencyRepository currencyRepository,
     IMarketDataClient marketDataClient,
-    ILivePriceService livePriceService) : ISecurityManager
+    ILivePriceService livePriceService,
+    ISecurityUpdateLock updateLock,
+    INetworkConnectivityMonitor connectivity) : ISecurityManager
 {
+    readonly ISecurityUpdateLock _updateLock = updateLock ?? throw new ArgumentNullException(nameof(updateLock));
+
+    readonly INetworkConnectivityMonitor _connectivity = connectivity ?? throw new ArgumentNullException(nameof(connectivity));
+
     readonly ISecurityRepository _securityRepository = securityRepository ?? throw new ArgumentNullException(nameof(securityRepository));
 
     readonly ICurrencyRepository _currencyRepository = currencyRepository ?? throw new ArgumentNullException(nameof(currencyRepository));
@@ -92,21 +99,54 @@ public sealed class SecurityManager(
     public Task<IEnumerable<SearchResult>> SearchSecuritiesInternallyAsync(string userQuery, CancellationToken cancellationToken)
         => _securityRepository.SearchSecuritiesAsync(userQuery, cancellationToken);
 
-    public async Task<Result> UpdateSecurityAsync(int id, CancellationToken cancellationToken)
+    public async Task<Result> UpdateSecurityAsync(int id, OutboxProgress? progress, CancellationToken cancellationToken)
     {
+        using var _ = await _updateLock.AcquireAsync(id, cancellationToken);
+
         var symbolWithLastDataPointDate = await _securityRepository.GetSecuritySymbolAndPriceHistoryLastDataPointDateAsync(id);
         if (symbolWithLastDataPointDate == null)
         {
             return Result.Fail($"Most recent price history entry for Security with ID '{id}' could not be found.");
         }
 
-        var domainEntity = await _marketDataClient.GetSecurityWithHistoryFromDateAsync(symbolWithLastDataPointDate.Symbol, symbolWithLastDataPointDate.PriceHistoryLastDataPointDate.AddDays(1), cancellationToken);
+        var lastDate = symbolWithLastDataPointDate.PriceHistoryLastDataPointDate;
+        if (lastDate == default || lastDate >= DateOnly.MaxValue)
+        {
+            return Result.Fail($"Security with ID '{id}' has no usable last price history date ({lastDate:yyyy-MM-dd}); it can not be updated incrementally.");
+        }
+
+        if (!await _connectivity.IsOnlineAsync(cancellationToken))
+        {
+            return Result.Fail(new NetworkUnavailableError($"The external API is not reachable; security with ID '{id}' was not updated."));
+        }
+
+        Domain.Securities.Base.PubliclyTradedSecurityBase? domainEntity;
+        try
+        {
+            domainEntity = await _marketDataClient.GetSecurityWithHistoryFromDateAsync(symbolWithLastDataPointDate.Symbol, lastDate.AddDays(1), cancellationToken);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is null)
+        {
+            _connectivity.ReportFailure();
+            return Result.Fail(new NetworkUnavailableError($"The external API could not be reached for security with ID '{id}'."));
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _connectivity.ReportFailure();
+            return Result.Fail(new NetworkUnavailableError($"The external API timed out for security with ID '{id}'."));
+        }
+
         if (domainEntity == null)
         {
             return Result.Fail($"Security with ticker symbol '{symbolWithLastDataPointDate.Symbol}' could not be fetched from the external API.");
         }
 
+        if (domainEntity.PriceHistory.Count == 0)
+        {
+            return Result.Fail(new NoNewHistoryError($"The external API returned no price history after {lastDate:yyyy-MM-dd} for security with ID '{id}'; nothing was updated."));
+        }
+
         domainEntity.Id = id;
-        return await _securityRepository.UpdateSecurityAsync(domainEntity, cancellationToken);
+        return await _securityRepository.UpdateSecurityAsync(domainEntity, cancellationToken, progress);
     }
 }

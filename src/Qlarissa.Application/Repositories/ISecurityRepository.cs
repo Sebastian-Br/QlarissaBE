@@ -60,8 +60,12 @@ public interface ISecurityRepository
     /// </summary>
     /// <param name="security"></param>
     /// <param name="cancellationToken"></param>
+    /// <param name="progress">When set, the outbox cursor is advanced to this security in the same transaction as the update.</param>
     /// <returns></returns>
-    Task<FluentResults.Result> UpdateSecurityAsync(PubliclyTradedSecurityBase security, CancellationToken cancellationToken);
+    Task<FluentResults.Result> UpdateSecurityAsync(PubliclyTradedSecurityBase security, CancellationToken cancellationToken, Updates.OutboxProgress? progress = null);
+
+    /// <summary>Ids of the securities of an exchange with an id greater than <paramref name="afterSecurityId"/>, ascending.</summary>
+    Task<IReadOnlyList<int>> GetSecurityIdsOfExchangeAsync(int exchangeId, int afterSecurityId, int take, CancellationToken cancellationToken);
 
     Task<IEnumerable<string>> GetAllSecuritySymbolsAsync();
 

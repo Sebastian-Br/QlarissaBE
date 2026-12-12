@@ -22,7 +22,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     /// </summary>
     public DateOnly PriceHistoryLastDataPointDate { get; set; }
 
-    public DateTime InformationLastUpdatedTime { get; set; }
+    public DateTime LastUpdatedTimeUtc { get; set; }
 
     public ICollection<DailyPrice> PriceHistory { get; set; } = [];
 
@@ -45,7 +45,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         dbEntity.PriceLastUpdatedTime = domainEntity.PriceLastUpdatedTime;
         var orderedPrices = domainEntity.PriceHistory.OrderBy(x => x.Date).ToList();
         dbEntity.PriceHistoryLastDataPointDate = orderedPrices.Last().Date;
-        dbEntity.InformationLastUpdatedTime = domainEntity.InformationLastUpdatedTimeUtc;
+        dbEntity.LastUpdatedTimeUtc = domainEntity.LastUpdatedTimeUtc;
         dbEntity.PriceHistory = orderedPrices.Select(x => DailyPrice.FromDomainEntity(x, domainEntity)).ToList();
     }
 
@@ -69,7 +69,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         domainEntity.Price = dbEntity.Price;
         domainEntity.PriceLastUpdatedTime = dbEntity.PriceLastUpdatedTime;
         domainEntity.PriceHistoryLastDataPointDate = dbEntity.PriceHistoryLastDataPointDate;
-        domainEntity.InformationLastUpdatedTimeUtc = dbEntity.InformationLastUpdatedTime;
+        domainEntity.LastUpdatedTimeUtc = dbEntity.LastUpdatedTimeUtc;
         // sorted by the repository.
         domainEntity.PriceHistory = dbEntity.PriceHistory.Select(DailyPrice.ToDomainEntity).ToList();
     }
@@ -112,7 +112,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         Price = incomingDbEntity.Price;
         var now = DateTime.UtcNow;
         PriceLastUpdatedTime = now;
-        InformationLastUpdatedTime = now;
+        LastUpdatedTimeUtc = now;
 
         if (incomingDbEntity.PriceHistory.Any())
         {

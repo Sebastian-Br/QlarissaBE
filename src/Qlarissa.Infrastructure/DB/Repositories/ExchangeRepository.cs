@@ -47,6 +47,16 @@ public sealed class ExchangeRepository(ApplicationDbContext context) : IExchange
             State = state,
             ObservedAtUtc = observedAtUtc
         });
+        // No event for an unknown prior state or for entering REGULAR; the record shares this transaction, so a rollback drops it too.
+        if (latest is not null && latest.State == MarketState.Regular && state != MarketState.Regular)
+        {
+            _context.ExchangeTransitionOutbox.Add(new Entities.ExchangeTransitionOutboxEntry
+            {
+                ExchangeId = exchangeId.Value,
+                ObservedAtUtc = observedAtUtc,
+                CreatedAtUtc = DateTime.UtcNow
+            });
+        }
         await _context.SaveChangesAsync(cancellationToken);
 
         var excess = await _context.ExchangeHistories.CountAsync(h => h.ExchangeId == exchangeId, cancellationToken) - maxObservations;
@@ -64,6 +74,44 @@ public sealed class ExchangeRepository(ApplicationDbContext context) : IExchange
 
         await transaction.CommitAsync(cancellationToken);
         return RecordObservationOutcome.Recorded;
+    }
+
+    public async Task<IReadOnlyList<ExchangeStateSummary>> GetStateSummariesAsync(DateTime cutoffUtc, CancellationToken cancellationToken)
+    {
+        var exchanges = await _context.Exchanges
+            .AsNoTracking()
+            .Where(e => _context.Set<Entities.Base.PubliclyTradedSecurityBase>().Any(s => s.ExchangeId == e.Id))
+            .Select(e => new { e.Id, e.ShortName })
+            .ToListAsync(cancellationToken);
+        var ids = exchanges.Select(e => e.Id).ToList();
+
+        // Rows after the cutoff are few (only state changes are stored), so they are read directly.
+        var windowRows = await _context.ExchangeHistories
+            .AsNoTracking()
+            .Where(h => ids.Contains(h.ExchangeId) && h.ObservedAtUtc > cutoffUtc)
+            .Select(h => new { h.ExchangeId, h.State, h.ObservedAtUtc, h.Id })
+            .ToListAsync(cancellationToken);
+
+        var baselines = new Dictionary<int, MarketState>();
+        foreach (var id in ids)
+        {
+            var baseline = await _context.ExchangeHistories
+                .AsNoTracking()
+                .Where(h => h.ExchangeId == id && h.ObservedAtUtc <= cutoffUtc)
+                .OrderByDescending(h => h.ObservedAtUtc).ThenByDescending(h => h.Id)
+                .Select(h => (MarketState?)h.State)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (baseline is not null)
+                baselines[id] = baseline.Value;
+        }
+
+        return exchanges.Select(e =>
+        {
+            var rows = windowRows.Where(r => r.ExchangeId == e.Id).OrderBy(r => r.ObservedAtUtc).ThenBy(r => r.Id).ToList();
+            MarketState? baseline = baselines.TryGetValue(e.Id, out var b) ? b : null;
+            MarketState? latest = rows.Count > 0 ? rows[^1].State : baseline;
+            return new ExchangeStateSummary(e.Id, e.ShortName, baseline, rows.Any(r => r.State != MarketState.Regular), latest);
+        }).ToList();
     }
 
     public async Task<IReadOnlyList<ExchangeMarketObservation>?> GetRecentMarketStatesAsync(

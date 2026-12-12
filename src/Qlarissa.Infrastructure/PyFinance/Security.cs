@@ -105,7 +105,7 @@ public class Security
         domainEntity.Price = Info.FullDayPrice;
         var now = DateTime.UtcNow;
         domainEntity.PriceLastUpdatedTime = now;
-        domainEntity.InformationLastUpdatedTimeUtc = now;
+        domainEntity.LastUpdatedTimeUtc = now;
 
         return domainEntity;
     }

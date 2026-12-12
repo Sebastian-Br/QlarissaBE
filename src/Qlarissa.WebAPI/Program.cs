@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Qlarissa.Application.Interfaces.Authorization;
 using Qlarissa.Application.Repositories;
+using Qlarissa.WebAPI.AutomaticUpdates;
 using Qlarissa.WebAPI.Authentication;
 using Qlarissa.Infrastructure.Authorization;
 using Qlarissa.Infrastructure.DB;
@@ -158,6 +159,10 @@ public class Program
             .ValidateOnStart();
         builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<Application.Settings.ExchangeHistoryOptions>>().Value);
         builder.Services.AddScoped<IExchangeRepository, ExchangeRepository>();
+        builder.Services.AddScoped<IExchangeTransitionOutboxRepository, ExchangeTransitionOutboxRepository>();
+
+        builder.Services.AddHttpClient<Application.Updates.IConnectivityProbe, Qlarissa.Infrastructure.HttpConnectivityProbe>();
+        builder.Services.AddAutomaticSecurityUpdates(configuration);
         builder.Services.AddScoped<Application.Interfaces.IExchangeManager, Application.ExchangeManager>();
         builder.Services.AddScoped<ISettingsRepository, SettingsRepository>();
         builder.Services.AddScoped<Application.Interfaces.ISettingsManager, Application.SettingsManager>();

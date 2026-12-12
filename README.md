@@ -32,6 +32,37 @@ Certificates (https development profile): export the ASP.NET dev certificate and
 
 Published deployment: set `PythonServices:Enabled=true` with absolute `PythonExecutable` and `ScriptDirectory`, supply `ServiceAuth__ApiKey` and `QLARISSA_SERVICE_API_KEY` through the host's environment, use a certificate the Python process trusts (`QLARISSA_CA_BUNDLE`, or a loopback `QLARISSA_BACKEND_URL`), and keep `ConsoleMode` at `Auto`/`Headless` so output goes to the backend log.
 
+## Automatic security updates
+
+A hosted service keeps security price history current. It runs inside the single backend instance (no multi-instance coordination) and
+can be disabled with `AutomaticSecurityUpdates:Enabled=false`. All other settings live in the `AutomaticSecurityUpdates` section of
+`appsettings.json` (validated at startup).
+
+- **Exchange closing (outbox):** when a newly persisted market-state observation changes an exchange from `REGULAR` to non-`REGULAR`, an
+  `ExchangeTransitionOutbox` row is inserted in the same transaction as the observation. The worker updates the securities of that exchange
+  in id order, in batches (`BatchSize`). Each successful security update commits together with the record's cursor
+  (`LastProcessedSecurityId`); only an intentional `no new history` no-op advances the cursor separately. A failed update (e.g. a database error) never advances it: the record stays pending and the same security is retried with bounded backoff (`RetryInitialDelay` to `RetryMaxDelay`, no busy loop, interruptible by shutdown), so a persistently failing security blocks the later ones of that event until it succeeds (loudly logged); after a restart processing resumes at that security. The record is
+  deleted when all securities are processed. Delivery is at-least-once: after a crash at most the security in flight is repeated.
+  First observations, `Unchanged`/`Stale` outcomes, unknown prior states and transitions into `REGULAR` create no record.
+- **Always-open exchanges (interval):** exchanges that never close (e.g. crypto) produce no transition, so they are evaluated once at
+  startup and then at UTC-aligned slots (`AlwaysOpenExchangeSecurityUpdateInterval`, default 1 h, plus
+  `AlwaysOpenExchangeSecurityUpdateDelay`, default 5 min, i.e. HH:05 UTC). Slots missed during a long run or offline period are skipped,
+  never replayed. An exchange qualifies when no non-`REGULAR` state applied in the last 5 days: a single longstanding `REGULAR` row proves it;
+  an exchange whose history is younger than the window is treated as always-open provisionally while its latest state is `REGULAR` and no
+  non-`REGULAR` state was seen. A first and only non-`REGULAR` observation triggers nothing. History dates are not used for eligibility.
+- **One at a time:** automatic updates run sequentially, and a per-security in-process lock is shared with manual
+  `POST` updates, so the same security is never updated concurrently.
+- **Offline handling:** `NetworkConnectivityMonitor` probes `ConnectivityProbeUrl` (any HTTP response counts as reachable). Evaluations
+  pause while offline and resume on connectivity; network failures during an update are retried with bounded backoff
+  (`RetryInitialDelay` to `RetryMaxDelay`). A manual update during an outage returns `503`. An unreachable local Python service is treated
+  the same way, as is an upstream outage reported by `marketdata_api.py` (HTTP `503` with `error_kind: upstream_unavailable`, sent only for transport-level failures such as DNS, refused connection or timeout; other errors stay `500` and are not treated as outages). Unexpected connectivity-probe exceptions are logged as errors. If the provider returns no new daily history, the update returns an explicit "no new history" result, nothing is
+  written and `PriceHistoryLastDataPointDate` is preserved (manual updates answer `400` with that message).
+- **`LastUpdatedTimeUtc`:** the former `InformationLastUpdatedTime` column (API: `lastCompleteUpdateTime`) is renamed to
+  `LastUpdatedTimeUtc` (API: `lastUpdatedTimeUtc`) by a data-preserving `RenameColumn` migration, which also creates the outbox table.
+  Apply migrations deliberately (`dotnet ef database update`); they are never applied automatically.
+- **Limitations:** a transition log is not proof of uninterrupted connectivity; daily prices carry no UTC time; a crash after an external
+  call but before its result is stored can repeat that call; only one backend instance is supported.
+
 ## TODO:
 
 Add overview over backend architecture, important endpoints, setup, database layout, etc.

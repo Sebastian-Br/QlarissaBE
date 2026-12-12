@@ -104,18 +104,62 @@ public class PyFinanceClientTests
           "history": [{{string.Join(",", prices)}}] }
         """;
 
-    private static PyFinanceClient CreateClient(string json, ILogger<PyFinanceClient> logger)
+    private static PyFinanceClient CreateClient(string json, ILogger<PyFinanceClient> logger, HttpStatusCode status = HttpStatusCode.OK)
     {
-        var httpClient = new HttpClient(new ResponseHandler(json)) { BaseAddress = new Uri("http://localhost/") };
+        var httpClient = new HttpClient(new ResponseHandler(json, status)) { BaseAddress = new Uri("http://localhost/") };
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
         return new PyFinanceClient(factory.Object, Options.Create(new PyFinanceOptions()), logger);
     }
 
-    private sealed class ResponseHandler(string json) : HttpMessageHandler
+    private const string UpstreamUnavailableBody = """{ "error": "Failed to resolve host", "error_kind": "upstream_unavailable" }""";
+
+    [Fact]
+    public async Task GetSecurityWithHistory_UpstreamUnavailableResponse_ThrowsConnectionStyleException()
+    {
+        var client = CreateClient(UpstreamUnavailableBody, new RecordingLogger(), HttpStatusCode.ServiceUnavailable);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None));
+        Assert.Null(ex.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, UpstreamUnavailableBody)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, """{ "error": "overloaded" }""")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "<html>proxy</html>")]
+    [InlineData(HttpStatusCode.InternalServerError, """{ "error": "bad data" }""")]
+    public async Task GetSecurityWithHistory_OtherFailuresKeepTheirStatusCode(HttpStatusCode status, string body)
+    {
+        var client = CreateClient(body, new RecordingLogger(), status);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 1), CancellationToken.None));
+        Assert.Equal(status, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task SecurityManager_TreatsAPythonUpstreamOutageAsNetworkUnavailableAndBusinessErrorsAsFailures()
+    {
+        var repo = new Mock<Qlarissa.Application.Repositories.ISecurityRepository>();
+        repo.Setup(r => r.GetSecuritySymbolAndPriceHistoryLastDataPointDateAsync(1))
+            .ReturnsAsync(new Qlarissa.Application.Repositories.ISecurityRepository.SecuritySymbolAndLastDataPointDate("TEST", new DateOnly(2025, 1, 1)));
+        var net = new Mock<Qlarissa.Application.Updates.INetworkConnectivityMonitor>();
+        net.Setup(n => n.IsOnlineAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        Qlarissa.Application.SecurityManager Manager(PyFinanceClient client) => new(repo.Object, Mock.Of<Qlarissa.Application.Repositories.ICurrencyRepository>(),
+            client, Mock.Of<Qlarissa.Application.Interfaces.ExternalAPI.ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), net.Object);
+
+        var outage = await Manager(CreateClient(UpstreamUnavailableBody, new RecordingLogger(), HttpStatusCode.ServiceUnavailable)).UpdateSecurityAsync(1, null, CancellationToken.None);
+        Assert.True(outage.HasError<Qlarissa.Application.Updates.NetworkUnavailableError>());
+        net.Verify(n => n.ReportFailure(), Times.Once);
+
+        // A data/business failure still surfaces as an exception (not a network outage) and is not paused-and-retried.
+        await Assert.ThrowsAsync<HttpRequestException>(() => Manager(CreateClient("""{ "error": "bad data" }""", new RecordingLogger(), HttpStatusCode.InternalServerError)).UpdateSecurityAsync(1, null, CancellationToken.None));
+    }
+
+    private sealed class ResponseHandler(string json, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+            => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
     }
 
     private sealed class RecordingLogger : ILogger<PyFinanceClient>
