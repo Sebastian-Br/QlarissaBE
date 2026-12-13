@@ -1,8 +1,7 @@
-﻿namespace Qlarissa.WebAPI.Models.Security.MarketData;
+namespace Qlarissa.WebAPI.Models.Security.MarketData;
 
 public sealed class DailyPrice
 {
-    public int Id { get; set; }
     public double Open { get; set; }
     public double Close { get; set; }
     public double High { get; set; }
@@ -14,7 +13,6 @@ public sealed class DailyPrice
     {
         return new DailyPrice
         {
-            Id = domainEntity.Id,
             Open = domainEntity.Open,
             Close = domainEntity.Close,
             High = domainEntity.High,

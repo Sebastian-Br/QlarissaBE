@@ -109,7 +109,8 @@ public class Program
                 .SetMemoryCacheDuration(TimeSpan.FromMinutes(30))
             );
 
-        builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+        builder.Services.AddApplicationDbContext(builder.Configuration);
+        builder.Logging.ConfigureSqlCommandLogging(builder.Configuration);
         builder.Services.AddOptions<Application.Settings.DisplaySettingsOptions>()
             .Bind(configuration.GetSection(Application.Settings.DisplaySettingsOptions.SectionName))
             .Validate(options => options.IsValid, "DisplaySettings configuration contains an invalid limit.")

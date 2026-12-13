@@ -1,4 +1,4 @@
-﻿
+
 namespace Qlarissa.WebAPI.Tests;
 
 public class SecurityModelsTests
@@ -8,7 +8,6 @@ public class SecurityModelsTests
     {
         Domain.Securities.MarketData.DailyPrice domainEntity = new()
         {
-            Id = 1,
             Open = 10.0,
             Close = 9.9,
             High = 10.24,
@@ -20,13 +19,34 @@ public class SecurityModelsTests
         var apiModel = Models.Security.MarketData.DailyPrice.FromDomainEntity(domainEntity);
 
         Assert.NotNull(apiModel);
-        Assert.Equal(domainEntity.Id, apiModel.Id);
         Assert.Equal(domainEntity.Open, apiModel.Open);
         Assert.Equal(domainEntity.Close, apiModel.Close);
         Assert.Equal(domainEntity.High, apiModel.High);
         Assert.Equal(domainEntity.Low, apiModel.Low);
         Assert.Equal(domainEntity.Average, apiModel.Average);
         Assert.Equal(domainEntity.Date, apiModel.Date);
+    }
+
+    [Fact]
+    public void DailyPrice_SerializedJson_HasNoId()
+    {
+        var apiModel = Models.Security.MarketData.DailyPrice.FromDomainEntity(new Domain.Securities.MarketData.DailyPrice
+        {
+            Open = 1,
+            Close = 2,
+            High = 3,
+            Low = 0.5,
+            Average = 1.5,
+            Date = new DateOnly(2022, 8, 30)
+        });
+
+        var json = System.Text.Json.JsonSerializer.Serialize(apiModel, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+
+        Assert.False(document.RootElement.TryGetProperty("id", out _));
+        Assert.Equal(
+            ["average", "close", "date", "high", "low", "open"],
+            document.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray());
     }
 
     [Fact]
@@ -111,7 +131,6 @@ public class SecurityModelsTests
 
         for (int i = 0; i < domainEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(domainEntityPriceHistoryArray[i].Id, apiModelPriceHistoryArray[i].Id);
             Assert.Equal(domainEntityPriceHistoryArray[i].Open, apiModelPriceHistoryArray[i].Open);
             Assert.Equal(domainEntityPriceHistoryArray[i].Close, apiModelPriceHistoryArray[i].Close);
             Assert.Equal(domainEntityPriceHistoryArray[i].High, apiModelPriceHistoryArray[i].High);
@@ -177,7 +196,6 @@ public class SecurityModelsTests
 
         for (int i = 0; i < domainEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(domainEntityPriceHistoryArray[i].Id, apiModelPriceHistoryArray[i].Id);
             Assert.Equal(domainEntityPriceHistoryArray[i].Open, apiModelPriceHistoryArray[i].Open);
             Assert.Equal(domainEntityPriceHistoryArray[i].Close, apiModelPriceHistoryArray[i].Close);
             Assert.Equal(domainEntityPriceHistoryArray[i].High, apiModelPriceHistoryArray[i].High);
@@ -217,7 +235,6 @@ public class SecurityModelsTests
         return [
                 new()
                 {
-                    Id = 1,
                     Open = 100.0,
                     Close = 102.0,
                     High = 102.4,
@@ -227,7 +244,6 @@ public class SecurityModelsTests
                 },
                 new()
                 {
-                    Id = 2,
                     Open = 101.0,
                     Close = 102.0,
                     High = 102.4,
