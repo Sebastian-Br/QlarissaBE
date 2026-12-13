@@ -93,7 +93,10 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         var result = await _securityManager.UpdateSecurityAsync(id, cancellationToken);
         if (result.IsFailed)
         {
-            return BadRequest(string.Join(". ", result.Errors.Select(e => e.Message)));
+            var message = string.Join(". ", result.Errors.Select(e => e.Message));
+            if (result.HasError<Application.Updates.NetworkUnavailableError>())
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, message);
+            return BadRequest(message);
         }
         return Ok();
     }

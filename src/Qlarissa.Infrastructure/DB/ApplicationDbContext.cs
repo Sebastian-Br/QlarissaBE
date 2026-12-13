@@ -16,6 +16,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<DailyPrice> DailyPrices { get; set; }
     public DbSet<Exchange> Exchanges { get; set; }
     public DbSet<ExchangeHistory> ExchangeHistories { get; set; }
+    public DbSet<ExchangeTransitionOutboxEntry> ExchangeTransitionOutbox { get; set; }
     public DbSet<Stock> Stocks { get; set; }
     public DbSet<ETF> ETFs { get; set; }
     public DbSet<CryptoCurrency> CryptoCurrencies { get; set; }

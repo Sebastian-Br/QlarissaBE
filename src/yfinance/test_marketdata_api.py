@@ -28,5 +28,30 @@ class MarketDataApiTests(unittest.TestCase):
 		ticker.history.assert_called_once_with(start="2025-01-01", interval="1d", auto_adjust=False)
 
 
+	@mock.patch.object(marketdata_api.yf, "Ticker")
+	def test_transport_failure_is_reported_as_503_upstream_unavailable(self, ticker_factory):
+		try:
+			try:
+				raise ConnectionError("Failed to resolve host")
+			except ConnectionError as inner:
+				raise RuntimeError("fetch failed") from inner
+		except RuntimeError as wrapped:
+			ticker_factory.side_effect = wrapped
+
+		response = marketdata_api.app.test_client().get("/security?symbol=TEST&startdate=2025-01-01")
+
+		self.assertEqual(response.status_code, 503)
+		self.assertEqual(response.get_json()["error_kind"], "upstream_unavailable")
+
+	@mock.patch.object(marketdata_api.yf, "Ticker")
+	def test_other_failures_remain_500_without_error_kind(self, ticker_factory):
+		ticker_factory.side_effect = ValueError("bad data")
+
+		response = marketdata_api.app.test_client().get("/security?symbol=TEST&startdate=2025-01-01")
+
+		self.assertEqual(response.status_code, 500)
+		self.assertNotIn("error_kind", response.get_json())
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -37,6 +37,7 @@ public class GraphSettingsHttpTests
 
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["PythonServices:Enabled"] = "false"; // these hosts never supervise Python
+        builder.Configuration["AutomaticSecurityUpdates:Enabled"] = "false"; // nor run automatic updates
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(users.Object);
         builder.Services.AddSingleton(settings.Object);

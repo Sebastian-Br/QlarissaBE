@@ -48,10 +48,11 @@ public class SecurityGetHttpTests
         var totalReturnCached = new Stock { Id = 42, Currency = security.Currency, Exchange = security.Exchange, PriceHistory = [] };
         totalReturnCached.PriceHistoryAsTotalReturns = TotalReturnCalculator.CalculateWithBase100(security);
         repository.Setup(repo => repo.GetSecurityAsTotalReturnFromCacheAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(totalReturnCached);
-        var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>());
+        var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), Mock.Of<Qlarissa.Application.Updates.INetworkConnectivityMonitor>());
 
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["PythonServices:Enabled"] = "false"; // these hosts never supervise Python
+        builder.Configuration["AutomaticSecurityUpdates:Enabled"] = "false"; // nor run automatic updates
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(users.Object);
         builder.Services.AddSingleton(settings.Object);

@@ -152,7 +152,7 @@ public class TotalReturnCalculatorTests
     {
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityAsTotalReturnFromCacheAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(cached);
-        return (new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>()), repository);
+        return (new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), Mock.Of<Qlarissa.Application.Updates.INetworkConnectivityMonitor>()), repository);
     }
 
     private static PubliclyTradedSecurityBase CachedTotalReturn(Stock stock)
@@ -200,7 +200,7 @@ public class TotalReturnCalculatorTests
         var stock = new Stock { PriceHistory = [Price(1, 4), Price(2, 6), Price(3, 8)] };
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityFromCacheAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(stock);
-        var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>());
+        var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), Mock.Of<Qlarissa.Application.Updates.INetworkConnectivityMonitor>());
 
         Assert.Same(stock, await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds() }, CancellationToken.None));
         var bounded = await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds { EndDate = D(2) } }, CancellationToken.None);

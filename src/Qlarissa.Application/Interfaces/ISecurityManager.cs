@@ -21,8 +21,13 @@ public interface ISecurityManager
     /// </summary>
     /// <param name="id"></param>
     /// <param name="cancellationToken"></param>
-    /// <returns>Result.Ok if the security was updated successfully.</returns>
-    public Task<FluentResults.Result> UpdateSecurityAsync(int id, CancellationToken cancellationToken);
+    /// <returns>Result.Ok if the security was updated successfully. Fails with <see cref="Updates.NoNewHistoryError"/> when the upstream had no
+    /// newer history (nothing changed) and with <see cref="Updates.NetworkUnavailableError"/> when the upstream could not be reached.</returns>
+    public Task<FluentResults.Result> UpdateSecurityAsync(int id, CancellationToken cancellationToken)
+        => UpdateSecurityAsync(id, null, cancellationToken);
+
+    /// <summary>As above; with <paramref name="progress"/> the outbox cursor is advanced in the same transaction as the update.</summary>
+    public Task<FluentResults.Result> UpdateSecurityAsync(int id, Updates.OutboxProgress? progress, CancellationToken cancellationToken);
 
     public Task<bool> SecurityExistsAsync(string securityTickerSymbol);
     public Task<IEnumerable<SearchResult>> SearchSecuritiesInternallyAsync(string userQuery, CancellationToken cancellationToken);

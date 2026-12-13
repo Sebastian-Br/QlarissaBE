@@ -32,6 +32,51 @@ Certificates (https development profile): export the ASP.NET dev certificate and
 
 Published deployment: set `PythonServices:Enabled=true` with absolute `PythonExecutable` and `ScriptDirectory`, supply `ServiceAuth__ApiKey` and `QLARISSA_SERVICE_API_KEY` through the host's environment, use a certificate the Python process trusts (`QLARISSA_CA_BUNDLE`, or a loopback `QLARISSA_BACKEND_URL`), and keep `ConsoleMode` at `Auto`/`Headless` so output goes to the backend log.
 
+## Automatic security updates
+
+A hosted service keeps security price history current. It runs inside the single backend instance (no multi-instance coordination) and
+can be disabled with `AutomaticSecurityUpdates:Enabled=false`. All other settings live in the `AutomaticSecurityUpdates` section of
+`appsettings.json` (validated at startup).
+
+- **Exchange closing (outbox):** when a newly persisted market-state observation changes an exchange from `REGULAR` to non-`REGULAR`, an
+  `ExchangeTransitionOutbox` row is inserted in the same transaction as the observation. The worker updates the securities of that exchange
+  in id order, in batches (`BatchSize`). Each successful security update commits together with the record's cursor
+  (`LastProcessedSecurityId`); only an intentional `no new history` no-op advances the cursor separately. A failed update (e.g. a database error) never advances it: the record stays pending and the same security is retried with bounded backoff (`RetryInitialDelay` to `RetryMaxDelay`, no busy loop, interruptible by shutdown), so a persistently failing security blocks the later ones of that event until it succeeds (loudly logged); after a restart processing resumes at that security. The record is
+  deleted when all securities are processed. Delivery is at-least-once: after a crash at most the security in flight is repeated.
+  First observations, `Unchanged`/`Stale` outcomes, unknown prior states and transitions into `REGULAR` create no record.
+- **Always-open exchanges (interval):** exchanges that never close (e.g. crypto) produce no transition, so they are evaluated once at
+  startup and then at UTC-aligned slots (`AlwaysOpenExchangeSecurityUpdateInterval`, default 1 h, plus
+  `AlwaysOpenExchangeSecurityUpdateDelay`, default 5 min, i.e. HH:05 UTC). Slots missed during a long run or offline period are skipped,
+  never replayed. An exchange qualifies when no non-`REGULAR` state applied in the last 5 days: a single longstanding `REGULAR` row proves it;
+  an exchange whose history is younger than the window is treated as always-open provisionally while its latest state is `REGULAR` and no
+  non-`REGULAR` state was seen. A first and only non-`REGULAR` observation triggers nothing. History dates are not used for eligibility.
+- **Per-security locking:** a per-security in-process lock (`ISecurityUpdateLock`, taken in `SecurityManager.UpdateSecurityAsync` around
+  the whole read/fetch/write/outbox-progress operation) is shared by manual `POST`, interval and outbox updates, so the same security is
+  never updated concurrently. There is no global gate: updates of distinct securities may overlap (e.g. the interval run and the outbox
+  worker), while each exchange's securities are still processed sequentially. Every unit of work uses its own DI scope.
+- **Offline handling:** `NetworkConnectivityMonitor` probes `ConnectivityProbeUrl` (any HTTP response counts as reachable). Evaluations
+  pause while offline and resume on connectivity; network failures during an update are retried with bounded backoff
+  (`RetryInitialDelay` to `RetryMaxDelay`). A manual update during an outage returns `503`. An unreachable local Python service is treated
+  the same way, as is an upstream outage reported by `marketdata_api.py` (HTTP `503` with `error_kind: upstream_unavailable`, sent only for transport-level failures such as DNS, refused connection or timeout; other errors stay `500` and are not treated as outages). Unexpected connectivity-probe exceptions are logged as errors. If the provider returns no new daily history, the update returns an explicit "no new history" result, nothing is
+  written and `PriceHistoryLastDataPointDate` is preserved (manual updates answer `400` with that message).
+- **`LastUpdatedTimeUtc`:** the former `InformationLastUpdatedTime` column (API: `lastCompleteUpdateTime`) is renamed to
+  `LastUpdatedTimeUtc` (API: `lastUpdatedTimeUtc`) by a data-preserving `RenameColumn` migration, which also creates the outbox table.
+  Apply migrations deliberately (`dotnet ef database update`); they are never applied automatically.
+- **Limitations:** a transition log is not proof of uninterrupted connectivity; daily prices carry no UTC time; a crash after an external
+  call but before its result is stored can repeat that call; only one backend instance is supported.
+
+## Live prices
+
+Live prices (Yahoo WebSocket worker plus SignalR broadcaster) are controlled by `LivePrices:Enabled` in appsettings (default `true`). When `false`, neither background service is registered or started, so there is no external socket and no symbol scan; `ILivePriceService` is still provided (`DisabledLivePriceService`): subscriptions are ignored and latest prices are always empty. `BatchInterval`, `InitialReconnectDelay` and `MaximumReconnectDelay` only apply when enabled.
+
+## Split handling in incremental updates
+
+Incremental updates fetch only history after the stored `PriceHistoryLastDataPointDate`; stored prices and payouts are never refetched.
+- Provider basis: yfinance (`auto_adjust=False`) returns OHLC and dividends on the current split-adjusted basis, so a split that is not yet stored means all stored prices/payouts (dated before the split) are on the old basis. They are divided by the split ratio (`Stock Splits` value, e.g. 2 for 2-for-1, 0.1 for 1:10 reverse), in date order for multiple splits, in the same transaction that stores the split and any new rows. Incoming rows are never adjusted.
+- Splits are identified by the stored (date, ratio) record, so replays are no-ops; the same date with another ratio, or an unrecorded split dated on/before the marker, fails the update without changes.
+- A split on a still-unfinished REGULAR final row is kept (price and payout of that row are dropped). A split-only update keeps `PriceHistoryLastDataPointDate` and `LastUpdatedTimeUtc`; the later final row is then added normally.
+- Limitations: Yahoo's dividend split adjustment has been reported as inconsistent (yfinance issue #307; yfinance applies best-effort repairs), and only one live sample was checked (NVDA 10:1 split on 2024-06-10: OHLC and the 2024-03-05 dividend 0.004 returned adjusted); this is not a guarantee. Invalid split values (negative, non-finite, duplicate dates) are rejected by validation instead of being filtered; 0 means no event. On a new split, incoming rows dated at or before the marker that restate stored rows replace them after adjustment (as before); other old rows fail the update. Data from splits missed before this feature is not repaired. Single backend instance only.
+
 ## TODO:
 
 Add overview over backend architecture, important endpoints, setup, database layout, etc.

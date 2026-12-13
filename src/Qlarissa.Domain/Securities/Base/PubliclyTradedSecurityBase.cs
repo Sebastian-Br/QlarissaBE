@@ -43,5 +43,5 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     /// <summary>
     /// DateTime at which information (like the BusinessSummary, NetExpense ratio, etc.) were last updated, excluding the Price and price/split/dividend histories.
     /// </summary>
-    public DateTime InformationLastUpdatedTimeUtc { get; set; }
+    public DateTime LastUpdatedTimeUtc { get; set; }
 }

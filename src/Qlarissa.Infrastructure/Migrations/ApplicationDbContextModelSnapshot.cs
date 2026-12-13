@@ -396,6 +396,33 @@ namespace Qlarissa.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.ExchangeTransitionOutboxEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ExchangeId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LastProcessedSecurityId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ObservedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExchangeId");
+
+                    b.ToTable("ExchangeTransitionOutbox", (string)null);
+                });
+
             modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.Holdings.Holding", b =>
                 {
                     b.Property<int>("Id")
@@ -713,7 +740,7 @@ namespace Qlarissa.Infrastructure.Migrations
                     b.Property<int>("ExchangeId")
                         .HasColumnType("int");
 
-                    b.Property<DateTime>("InformationLastUpdatedTime")
+                    b.Property<DateTime>("LastUpdatedTimeUtc")
                         .HasColumnType("datetime2");
 
                     b.Property<double>("Price")
@@ -895,6 +922,17 @@ namespace Qlarissa.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.ExchangeHistory", b =>
+                {
+                    b.HasOne("Qlarissa.Infrastructure.DB.Entities.Exchange", "Exchange")
+                        .WithMany()
+                        .HasForeignKey("ExchangeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Exchange");
+                });
+
+            modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.ExchangeTransitionOutboxEntry", b =>
                 {
                     b.HasOne("Qlarissa.Infrastructure.DB.Entities.Exchange", "Exchange")
                         .WithMany()

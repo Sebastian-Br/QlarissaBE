@@ -16,7 +16,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
 
     public DateTime PriceLastUpdatedTime { get; set; }
 
-    public DateTime LastCompleteUpdateTime { get; set; }
+    public DateTime LastUpdatedTimeUtc { get; set; }
 
     protected static void FromDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity, PubliclyTradedSecurityBase webApiModel)
     {
@@ -25,7 +25,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         webApiModel.Symbol = domainEntity.Symbol;
         webApiModel.Price = domainEntity.Price;
         webApiModel.PriceLastUpdatedTime = domainEntity.PriceLastUpdatedTime;
-        webApiModel.LastCompleteUpdateTime = domainEntity.InformationLastUpdatedTimeUtc;
+        webApiModel.LastUpdatedTimeUtc = domainEntity.LastUpdatedTimeUtc;
         webApiModel.PriceHistory = domainEntity.PriceHistory.Select(DailyPrice.FromDomainEntity).ToList();
         webApiModel.PriceHistoryAsTotalReturns = domainEntity.PriceHistoryAsTotalReturns.Select(TotalReturnPoint.FromDomainEntity).ToList();
     }

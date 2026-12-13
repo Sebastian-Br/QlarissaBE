@@ -1,9 +1,41 @@
+import importlib
+import socket
 from datetime import datetime
 
 from flask import Flask, jsonify, request
 import yfinance as yf
 
 app = Flask(__name__)
+
+UPSTREAM_UNAVAILABLE = "upstream_unavailable"
+
+
+def _transient_network_error_types():
+    types = [ConnectionError, TimeoutError, socket.gaierror, socket.timeout]
+    for module_name in ("requests.exceptions", "curl_cffi.requests.exceptions"):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        types.extend(getattr(module, name) for name in ("ConnectionError", "Timeout") if hasattr(module, name))
+    return tuple(types)
+
+
+_TRANSIENT_NETWORK_ERRORS = _transient_network_error_types()
+
+
+def _is_upstream_unavailable(exc):
+    """True for transport-level failures (DNS, refused/reset connection, timeout) anywhere in the exception chain.
+
+    HTTP-level or data errors (unknown symbol, rate limiting, parsing) are deliberately not included.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, _TRANSIENT_NETWORK_ERRORS):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 @app.get("/security")
@@ -73,6 +105,12 @@ def get_security_data():
         })
 
     except Exception as exc:
+        if _is_upstream_unavailable(exc):
+            # 503 + error_kind is the contract the backend uses to pause and resume automatic updates.
+            return jsonify({
+                "error": str(exc),
+                "error_kind": UPSTREAM_UNAVAILABLE
+            }), 503
         return jsonify({
             "error": str(exc)
         }), 500
