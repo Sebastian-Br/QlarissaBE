@@ -65,6 +65,12 @@ can be disabled with `AutomaticSecurityUpdates:Enabled=false`. All other setting
 - **Limitations:** a transition log is not proof of uninterrupted connectivity; daily prices carry no UTC time; a crash after an external
   call but before its result is stored can repeat that call; only one backend instance is supported.
 
+## Database logging
+
+`Database:EnableSensitiveDataLogging` (default `false`) controls EF Core sensitive data logging. When `true`, SQL parameter values and entity property values (which can include e-mail addresses, password hashes, refresh-token data and user settings) appear in logs and exception messages; enable it only for local debugging and never in production or shared log sinks. Previously it was always on; it is now off unless enabled (`appsettings.Development.json` currently sets it to `false` too; set it to `true` there or via the environment variable for local debugging). Override with the environment variable `Database__EnableSensitiveDataLogging`.
+
+`Database:LogSqlCommands` (default `true`, the previous behavior) is a separate control for EF Core SQL command output (the `Microsoft.EntityFrameworkCore.Database.Command` log category, i.e. the executed-command messages). When `false`, only Warning and above of that category (such as command failures) is written; all other logs are unaffected, and it overrides `Logging:LogLevel` for that category. It is independent of sensitive data logging, which only decides whether parameter values appear in the messages that are logged. The previous extra `LogTo(Console.WriteLine)` in `ApplicationDbContext` was removed because it printed every EF Information event a second time, outside the logging configuration; EF messages are now written only by the configured logging providers. Override with `Database__LogSqlCommands`.
+
 ## Live prices
 
 Live prices (Yahoo WebSocket worker plus SignalR broadcaster) are controlled by `LivePrices:Enabled` in appsettings (default `true`). When `false`, neither background service is registered or started, so there is no external socket and no symbol scan; `ILivePriceService` is still provided (`DisabledLivePriceService`): subscriptions are ignored and latest prices are always empty. `BatchInterval`, `InitialReconnectDelay` and `MaximumReconnectDelay` only apply when enabled.

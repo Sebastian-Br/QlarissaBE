@@ -6,6 +6,19 @@ namespace Qlarissa.Infrastructure.Tests.DB.Mappers;
 public class SecurityMappersTests
 {
     [Fact]
+    public void DailyPrice_FromDomainEntity_LeavesDatabaseIdForTheDatabaseToGenerate()
+    {
+        var security = new Domain.Securities.Stock { Id = 5 };
+        var dbEntity = DailyPrice.FromDomainEntity(
+            new Domain.Securities.MarketData.DailyPrice { Date = new DateOnly(2025, 1, 2), Average = 3 }, security);
+
+        Assert.Equal(0, dbEntity.Id);
+        Assert.Equal(5, dbEntity.SecurityId);
+        Assert.Equal(new DateOnly(2025, 1, 2), dbEntity.Date);
+        Assert.Equal(3, dbEntity.Average);
+    }
+
+    [Fact]
     public void DailyPrice_UpdateFromDbEntity_DoesNotUpdateDateOrSecurityId()
     {
         DailyPrice p = new()
@@ -84,7 +97,6 @@ public class SecurityMappersTests
 
         for(int i = 0; i < domainEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(domainEntity.PriceHistory[i].Id, dbEntity.PriceHistory.ElementAt(i).Id);
             Assert.Equal(domainEntity.PriceHistory[i].Low, dbEntity.PriceHistory.ElementAt(i).Low);
             Assert.Equal(domainEntity.PriceHistory[i].High, dbEntity.PriceHistory.ElementAt(i).High);
             Assert.Equal(domainEntity.PriceHistory[i].Open, dbEntity.PriceHistory.ElementAt(i).Open);
@@ -121,7 +133,6 @@ public class SecurityMappersTests
 
         for (int i = 0; i < dbEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Id, domainEntity.PriceHistory[i].Id);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Low, domainEntity.PriceHistory[i].Low);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).High, domainEntity.PriceHistory[i].High);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Open, domainEntity.PriceHistory[i].Open);
@@ -191,7 +202,6 @@ public class SecurityMappersTests
 
         for (int i = 0; i < domainEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(domainEntity.PriceHistory[i].Id, dbEntity.PriceHistory.ElementAt(i).Id);
             Assert.Equal(domainEntity.PriceHistory[i].Low, dbEntity.PriceHistory.ElementAt(i).Low);
             Assert.Equal(domainEntity.PriceHistory[i].High, dbEntity.PriceHistory.ElementAt(i).High);
             Assert.Equal(domainEntity.PriceHistory[i].Open, dbEntity.PriceHistory.ElementAt(i).Open);
@@ -250,7 +260,6 @@ public class SecurityMappersTests
 
         for (int i = 0; i < dbEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Id, domainEntity.PriceHistory[i].Id);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Low, domainEntity.PriceHistory[i].Low);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).High, domainEntity.PriceHistory[i].High);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Open, domainEntity.PriceHistory[i].Open);
@@ -301,7 +310,6 @@ public class SecurityMappersTests
 
         for (int i = 0; i < domainEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(domainEntity.PriceHistory[i].Id, dbEntity.PriceHistory.ElementAt(i).Id);
             Assert.Equal(domainEntity.PriceHistory[i].Low, dbEntity.PriceHistory.ElementAt(i).Low);
             Assert.Equal(domainEntity.PriceHistory[i].High, dbEntity.PriceHistory.ElementAt(i).High);
             Assert.Equal(domainEntity.PriceHistory[i].Open, dbEntity.PriceHistory.ElementAt(i).Open);
@@ -356,7 +364,6 @@ public class SecurityMappersTests
 
         for (int i = 0; i < dbEntity.PriceHistory.Count; i++)
         {
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Id, domainEntity.PriceHistory[i].Id);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Low, domainEntity.PriceHistory[i].Low);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).High, domainEntity.PriceHistory[i].High);
             Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Open, domainEntity.PriceHistory[i].Open);
@@ -378,20 +385,20 @@ public class SecurityMappersTests
     private static Domain.Securities.MarketData.DailyPrice[] GetSimplePriceHistoryTestData_DomainEntity()
     {
         Domain.Securities.MarketData.DailyPrice[] priceHistory = [
-            new() { Id = 100, Date = new(2024, 12, 1), Average = 630, Close = 635, Open = 625, High = 627, Low = 624 },
-            new() { Id = 101, Date = new(2024, 12, 2), Average = 631, Close = 636, Open = 626, High = 628, Low = 625 },
-            new() { Id = 102, Date = new(2024, 12, 3), Average = 632, Close = 637, Open = 627, High = 629, Low = 626 },
-            new() { Id = 103, Date = new(2024, 12, 4), Average = 633, Close = 638, Open = 628, High = 630, Low = 627 }];
+            new() { Date = new(2024, 12, 1), Average = 630, Close = 635, Open = 625, High = 627, Low = 624 },
+            new() { Date = new(2024, 12, 2), Average = 631, Close = 636, Open = 626, High = 628, Low = 625 },
+            new() { Date = new(2024, 12, 3), Average = 632, Close = 637, Open = 627, High = 629, Low = 626 },
+            new() { Date = new(2024, 12, 4), Average = 633, Close = 638, Open = 628, High = 630, Low = 627 }];
         return priceHistory;
     }
 
     private static DailyPrice[] GetSimplePriceHistoryTestData_DbEntity(PubliclyTradedSecurityBase dbEntity)
     {
         DailyPrice[] priceHistory = [
-            new() { Id = 100, Date = new(2024, 12, 1), Average = 630, Close = 635, Open = 625, High = 627, Low = 624, Security = dbEntity, SecurityId = dbEntity.Id },
-            new() { Id = 101, Date = new(2024, 12, 2), Average = 631, Close = 636, Open = 626, High = 628, Low = 625, Security = dbEntity, SecurityId = dbEntity.Id },
-            new() { Id = 102, Date = new(2024, 12, 3), Average = 632, Close = 637, Open = 627, High = 629, Low = 626, Security = dbEntity, SecurityId = dbEntity.Id },
-            new() { Id = 103, Date = new(2024, 12, 4), Average = 633, Close = 638, Open = 628, High = 630, Low = 627, Security = dbEntity, SecurityId = dbEntity.Id }];
+            new() { Date = new(2024, 12, 1), Average = 630, Close = 635, Open = 625, High = 627, Low = 624, Security = dbEntity, SecurityId = dbEntity.Id },
+            new() { Date = new(2024, 12, 2), Average = 631, Close = 636, Open = 626, High = 628, Low = 625, Security = dbEntity, SecurityId = dbEntity.Id },
+            new() { Date = new(2024, 12, 3), Average = 632, Close = 637, Open = 627, High = 629, Low = 626, Security = dbEntity, SecurityId = dbEntity.Id },
+            new() { Date = new(2024, 12, 4), Average = 633, Close = 638, Open = 628, High = 630, Low = 627, Security = dbEntity, SecurityId = dbEntity.Id }];
         return priceHistory;
     }
 

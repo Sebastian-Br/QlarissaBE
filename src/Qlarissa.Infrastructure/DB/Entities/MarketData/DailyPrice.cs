@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Qlarissa.Infrastructure.DB.Entities.Base;
 
@@ -19,7 +19,6 @@ public sealed class DailyPrice
     public static DailyPrice FromDomainEntity(Domain.Securities.MarketData.DailyPrice domainEntity, Domain.Securities.Base.PubliclyTradedSecurityBase security) =>
         new()
         {
-            Id = domainEntity.Id,
             SecurityId = security.Id,
             Open = domainEntity.Open,
             Close = domainEntity.Close,
@@ -32,7 +31,6 @@ public sealed class DailyPrice
     public static Domain.Securities.MarketData.DailyPrice ToDomainEntity(DailyPrice dbEntity) =>
         new()
         {
-            Id = dbEntity.Id,
             Open = dbEntity.Open,
             Close = dbEntity.Close,
             High = dbEntity.High,
