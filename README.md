@@ -90,6 +90,7 @@ Every error response written by the API is RFC 9457 `application/problem+json` (
 - Request-shape validation (MVC model binding, data annotations and `IValidatableObject` on request DTOs) returns 400 `ValidationProblemDetails` with `errors: { field: [messages] }`. Business and persistence invariants stay in the Application/Infrastructure layers and surface as `detail`.
 - Unhandled exceptions (`UseExceptionHandler`) return 500 with a fixed, generic `detail`; exception details are only logged. Kestrel client errors (e.g. an oversized streamed body) keep their own status (413).
 - Bodiless framework responses (401/403 from authentication, 404/405 from routing, 413 display-settings size limit, 429 rate limit with `Retry-After`) get a problem body from `UseStatusCodePages`.
+- Every error under `/api` is `application/problem+json` regardless of the request's `Accept` header (e.g. `text/html`); successful responses keep normal content negotiation. Non-API endpoints such as the SignalR hub keep the framework's default negotiation.
 - Exception handling and status code pages run first, and CORS runs before any rejecting middleware, so browsers can read every error response.
 
 ## TODO:

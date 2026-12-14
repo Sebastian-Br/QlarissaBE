@@ -25,6 +25,7 @@ public static class ApiProblemDetails
 
     public static IServiceCollection AddApiProblemDetails(this IServiceCollection services)
     {
+        var writersBefore = services.Where(IsProblemDetailsWriter).ToHashSet();
         services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
         {
             var problem = context.ProblemDetails;
@@ -37,6 +38,7 @@ public static class ApiProblemDetails
                 && problem.Status >= StatusCodes.Status500InternalServerError)
                 problem.Detail = UnexpectedErrorDetail;
         });
+        AlwaysWriteJsonForApiRequests(services, writersBefore);
 
         // Kestrel signals client errors such as an oversized body (413) by throwing; keep their status instead of 500.
         services.Configure<ExceptionHandlerOptions>(options => options.StatusCodeSelector = exception =>
@@ -55,4 +57,33 @@ public static class ApiProblemDetails
 
     public static IDictionary<string, object?> WithCode(string code) =>
         new Dictionary<string, object?> { [CodeExtension] = code };
+
+    private static bool IsApiRequest(HttpRequest request) => request.Path.StartsWithSegments("/api");
+
+    private static bool IsProblemDetailsWriter(ServiceDescriptor descriptor) => descriptor.ServiceType == typeof(IProblemDetailsWriter);
+
+    /// <summary>
+    /// The framework's JSON writer declines requests whose <c>Accept</c> header excludes JSON (e.g. <c>text/html</c>); status code
+    /// pages and the exception handler then fall back to plain text or an empty body. MVC's writer covers matched API controllers
+    /// regardless, but not unknown routes (404/405) or failures before an endpoint is selected. Wrapping the framework writer keeps
+    /// its serializer, defaults and <see cref="ProblemDetailsOptions.CustomizeProblemDetails"/>, and only widens it to every
+    /// <c>/api</c> request. Non-API endpoints (e.g. the SignalR hub) keep the framework's content negotiation.
+    /// </summary>
+    private static void AlwaysWriteJsonForApiRequests(IServiceCollection services, IReadOnlySet<ServiceDescriptor> writersBefore)
+    {
+        var jsonWriter = services.Where(IsProblemDetailsWriter).Except(writersBefore).SingleOrDefault()
+            ?? throw new InvalidOperationException($"{nameof(AddApiProblemDetails)} must register the ProblemDetails services itself.");
+
+        services[services.IndexOf(jsonWriter)] = ServiceDescriptor.Describe(typeof(IProblemDetailsWriter),
+            serviceProvider => new ApiJsonProblemDetailsWriter(
+                (IProblemDetailsWriter)ActivatorUtilities.CreateInstance(serviceProvider, jsonWriter.ImplementationType!)),
+            jsonWriter.Lifetime);
+    }
+
+    private sealed class ApiJsonProblemDetailsWriter(IProblemDetailsWriter jsonWriter) : IProblemDetailsWriter
+    {
+        public bool CanWrite(ProblemDetailsContext context) => IsApiRequest(context.HttpContext.Request) || jsonWriter.CanWrite(context);
+
+        public ValueTask WriteAsync(ProblemDetailsContext context) => jsonWriter.WriteAsync(context);
+    }
 }
