@@ -102,8 +102,7 @@ public sealed class SettingsRepository(ApplicationDbContext context) : ISettings
         }
 
         if (userSettings.Count > maxRowsPerUser)
-            return Result.Fail(
-                $"Display settings quota exceeded. A user may store at most {maxRowsPerUser} settings across all device profiles.");
+            return Result.Fail(new Application.Settings.DisplaySettingsQuotaExceededError(maxRowsPerUser));
 
         await _context.SaveChangesAsync();
         await transaction.CommitAsync();

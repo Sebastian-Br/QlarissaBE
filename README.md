@@ -83,6 +83,15 @@ Incremental updates fetch only history after the stored `PriceHistoryLastDataPoi
 - A split on a still-unfinished REGULAR final row is kept (price and payout of that row are dropped). A split-only update keeps `PriceHistoryLastDataPointDate` and `LastUpdatedTimeUtc`; the later final row is then added normally.
 - Limitations: Yahoo's dividend split adjustment has been reported as inconsistent (yfinance issue #307; yfinance applies best-effort repairs), and only one live sample was checked (NVDA 10:1 split on 2024-06-10: OHLC and the 2024-03-05 dividend 0.004 returned adjusted); this is not a guarantee. Invalid split values (negative, non-finite, duplicate dates) are rejected by validation instead of being filtered; 0 means no event. On a new split, incoming rows dated at or before the marker that restate stored rows replace them after adjustment (as before); other old rows fail the update. Data from splits missed before this feature is not repaired. Single backend instance only.
 
+## API errors
+
+Every error response written by the API is RFC 9457 `application/problem+json` (`type`, `title`, `status`, optional `detail`, `traceId`), produced by the built-in ProblemDetails services (see `ApiProblemDetails` and `Program.ConfigureRequestPipeline`):
+- Controller failures use `Problem(...)`; business/domain messages are in `detail`. Machine-relevant outcomes carry a stable `code` extension, currently only `no_new_history` (`POST /api/Security/Update`, status 400). Clients must not match on English `detail` text.
+- Request-shape validation (MVC model binding, data annotations and `IValidatableObject` on request DTOs) returns 400 `ValidationProblemDetails` with `errors: { field: [messages] }`. Business and persistence invariants stay in the Application/Infrastructure layers and surface as `detail`.
+- Unhandled exceptions (`UseExceptionHandler`) return 500 with a fixed, generic `detail`; exception details are only logged. Kestrel client errors (e.g. an oversized streamed body) keep their own status (413).
+- Bodiless framework responses (401/403 from authentication, 404/405 from routing, 413 display-settings size limit, 429 rate limit with `Retry-After`) get a problem body from `UseStatusCodePages`.
+- Exception handling and status code pages run first, and CORS runs before any rejecting middleware, so browsers can read every error response.
+
 ## TODO:
 
 Add overview over backend architecture, important endpoints, setup, database layout, etc.

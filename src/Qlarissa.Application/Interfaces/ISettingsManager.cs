@@ -15,6 +15,10 @@ public interface ISettingsManager
 
     Task<IReadOnlyList<DisplaySetting>> GetDisplaySettingsAsync(string userId, DeviceProfile deviceProfile);
 
+    /// <summary>
+    /// Applies the changes atomically. Fails with <see cref="Settings.DisplaySettingsQuotaExceededError"/> when the per-user
+    /// quota would be exceeded, or with a plain error when a key or value violates the stored limits.
+    /// </summary>
     Task<Result> SyncDisplaySettingsAsync(
         string userId,
         DeviceProfile deviceProfile,

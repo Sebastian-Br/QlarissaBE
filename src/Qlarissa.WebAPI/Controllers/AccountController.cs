@@ -26,8 +26,7 @@ public class AccountController(
         if (result.IsSuccess)
             return Ok();
 
-        string errors = string.Join("\n", result.Errors.Select(e => e.Message));
-        return BadRequest(errors);
+        return Problem(string.Join("\n", result.Errors.Select(e => e.Message)), statusCode: StatusCodes.Status400BadRequest);
     }
 
     [HttpPost]
@@ -42,7 +41,7 @@ public class AccountController(
             return Ok(new AccessTokenResponse(result.Value.AccessToken));
         }
 
-        return Unauthorized(result.Errors.Select(e => e.Message));
+        return Problem(string.Join("\n", result.Errors.Select(e => e.Message)), statusCode: StatusCodes.Status401Unauthorized);
     }
 
     [HttpPost]

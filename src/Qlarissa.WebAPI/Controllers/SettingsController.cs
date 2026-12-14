@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
+using Qlarissa.Application.Settings;
 using Qlarissa.WebAPI.Models.Settings.Graph;
 
 namespace Qlarissa.WebAPI.Controllers;
@@ -12,11 +13,11 @@ namespace Qlarissa.WebAPI.Controllers;
 public sealed class SettingsController(
     Application.Interfaces.IQlarissaUserManager userManager,
     Application.Interfaces.ISettingsManager settingsManager,
-    IOptions<Application.Settings.DisplaySettingsOptions> displaySettingsOptions) : ControllerBase
+    IOptions<DisplaySettingsOptions> displaySettingsOptions) : ControllerBase
 {
     private readonly Application.Interfaces.IQlarissaUserManager _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
     private readonly Application.Interfaces.ISettingsManager _settingsManager = settingsManager ?? throw new ArgumentNullException(nameof(settingsManager));
-    private readonly Application.Settings.DisplaySettingsOptions _displaySettingsOptions = displaySettingsOptions.Value;
+    private readonly DisplaySettingsOptions _displaySettingsOptions = displaySettingsOptions.Value;
 
     /// <summary>
     /// Gets the stored graph settings for the given data sources, e.g. <c>?dataSources=0&amp;dataSources=1</c>
@@ -27,10 +28,10 @@ public sealed class SettingsController(
     public async Task<ActionResult<IEnumerable<GraphSettingsBase>>> GetGraphSettingsAsync([FromQuery] int[]? dataSources)
     {
         if (dataSources is null || dataSources.Length == 0)
-            return BadRequest("At least one data source is required.");
+            return InvalidQuery(nameof(dataSources), "At least one data source is required.");
 
         if (dataSources.Any(source => !Enum.IsDefined((Domain.Settings.Graph.GraphDataSource)source)))
-            return BadRequest("Unknown graph data source.");
+            return InvalidQuery(nameof(dataSources), "Unknown graph data source.");
 
         var user = await _userManager.GetAsync(User);
         var requested = dataSources.Distinct().Select(source => (Domain.Settings.Graph.GraphDataSource)source).ToArray();
@@ -52,7 +53,7 @@ public sealed class SettingsController(
         GetDisplaySettingsAsync([FromQuery] Domain.Settings.DeviceProfile deviceProfile)
     {
         if (!Enum.IsDefined(deviceProfile))
-            return BadRequest("Unknown device profile.");
+            return InvalidQuery(nameof(deviceProfile), "Unknown device profile.");
 
         var user = await _userManager.GetAsync(User);
         var settings = await _settingsManager.GetDisplaySettingsAsync(user.Value.Id, deviceProfile);
@@ -63,36 +64,32 @@ public sealed class SettingsController(
                 new Models.Settings.DisplaySettingItem(setting.Key, setting.Value)).ToArray()));
     }
 
+    /// <summary>
+    /// Applies changed display settings atomically (a null value deletes the key). 400 for an invalid request or setting,
+    /// 409 when the per-user quota would be exceeded, 413 for an oversized body, 429 when rate limited.
+    /// </summary>
     [HttpPut]
     [EnableRateLimiting("DisplaySettings")]
     public async Task<IActionResult> SyncDisplaySettingsAsync([FromBody] Models.Settings.SyncDisplaySettingsRequest request)
     {
-        if (request is null || request.Changes is null)
-            return BadRequest("A display settings request with Changes is required.");
-
-        if (!Enum.IsDefined(request.DeviceProfile))
-            return BadRequest("Unknown device profile.");
-
-        if (request.Changes.Count > _displaySettingsOptions.MaxChangedKeysPerRequest)
-            return BadRequest(
-                $"A display settings request may change at most {_displaySettingsOptions.MaxChangedKeysPerRequest} keys.");
-
-        if (request.Changes.Any(change => change is null || change.Key is null))
-            return BadRequest("Every change must contain a key.");
-
         var user = await _userManager.GetAsync(User);
         var result = await _settingsManager.SyncDisplaySettingsAsync(
             user.Value.Id,
             request.DeviceProfile,
-            request.Changes.Select(change =>
-                new Domain.Settings.DisplaySettingChange(change.Key, change.Value)).ToArray());
+            request.Changes.Select(change => change.ToDomainEntity()).ToArray());
 
         if (result.IsSuccess)
             return Ok();
 
-        var error = string.Join("; ", result.Errors.Select(reason => reason.Message));
-        if (error.Contains("quota exceeded", StringComparison.OrdinalIgnoreCase))
-            return Conflict(error);
-        return BadRequest(error);
+        var status = result.HasError<DisplaySettingsQuotaExceededError>()
+            ? StatusCodes.Status409Conflict
+            : StatusCodes.Status400BadRequest;
+        return Problem(string.Join("; ", result.Errors.Select(error => error.Message)), statusCode: status);
+    }
+
+    private ActionResult InvalidQuery(string parameter, string message)
+    {
+        ModelState.AddModelError(parameter, message);
+        return ValidationProblem(ModelState);
     }
 }

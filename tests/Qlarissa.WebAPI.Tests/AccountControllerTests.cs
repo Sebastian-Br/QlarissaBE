@@ -78,7 +78,9 @@ public class AccountControllerTests
         qlarissaUserManagerMock.Setup(mgr => mgr.RegisterAsync(request.Username, request.Email, request.DisplayCurrencyId, request.Password)).ReturnsAsync(FluentResults.Result.Fail(""));
         var controller = CreateController(qlarissaUserManagerMock);
         var result = await controller.RegisterAsync(request);
-        Assert.IsType<BadRequestObjectResult>(result);
+        var problem = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status400BadRequest, problem.StatusCode);
+        Assert.IsType<ProblemDetails>(problem.Value);
     }
 
     [Fact]
@@ -116,7 +118,9 @@ public class AccountControllerTests
         qlarissaUserManagerMock.Setup(mgr => mgr.LoginAsync(request.Username, request.Password)).ReturnsAsync(FluentResults.Result.Fail<AuthenticationSession>(""));
         var controller = CreateController(qlarissaUserManagerMock);
         var result = await controller.LoginAsync(request);
-        Assert.IsType<UnauthorizedObjectResult>(result);
+        var problem = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status401Unauthorized, problem.StatusCode);
+        Assert.IsType<ProblemDetails>(problem.Value);
     }
 
     [Fact]

@@ -23,7 +23,7 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
 
         if(result.IsFailed)
         {
-            return BadRequest(string.Join("; ", result.Errors.Select(e => e.Message)));
+            return Problem(string.Join("; ", result.Errors.Select(e => e.Message)), statusCode: StatusCodes.Status400BadRequest);
         }
 
         return Ok(result.Value);
@@ -71,7 +71,7 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         {
             var user = await _userManager.GetAsync(User);
             if (user.IsFailed)
-                return Unauthorized(string.Join("; ", user.Errors.Select(error => error.Message)));
+                return Problem(string.Join("; ", user.Errors.Select(error => error.Message)), statusCode: StatusCodes.Status401Unauthorized);
 
             var stored = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, [GraphDataSource.Security]);
             settings = stored.OfType<SecurityGraphSettings>().FirstOrDefault() ?? new SecurityGraphSettings();
@@ -80,24 +80,30 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         var security = await _securityManager.GetSecurityAsync(id, settings, cancellationToken);
         if (security == null)
         {
-            return NotFound($"Security with ID '{id}' not found.");
+            return Problem($"Security with ID '{id}' not found.", statusCode: StatusCodes.Status404NotFound);
         }
 
         var webApiModel = Models.Security.Base.PubliclyTradedSecurityBase.FromDomainEntity(security);
         return Ok(webApiModel);
     }
 
+    /// <summary>
+    /// Updates a security from the upstream. 400 with <c>code: "no_new_history"</c> when the upstream had nothing newer
+    /// (nothing changed), 503 when the upstream is unreachable, 400 for other failures.
+    /// </summary>
     [HttpPost]
-    public async Task<ActionResult<FluentResults.Result>> Update([FromQuery] int id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Update([FromQuery] int id, CancellationToken cancellationToken)
     {
         var result = await _securityManager.UpdateSecurityAsync(id, cancellationToken);
-        if (result.IsFailed)
-        {
-            var message = string.Join(". ", result.Errors.Select(e => e.Message));
-            if (result.HasError<Application.Updates.NetworkUnavailableError>())
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, message);
-            return BadRequest(message);
-        }
-        return Ok();
+        if (result.IsSuccess)
+            return Ok();
+
+        var message = string.Join(". ", result.Errors.Select(e => e.Message));
+        if (result.HasError<Application.Updates.NetworkUnavailableError>())
+            return Problem(message, statusCode: StatusCodes.Status503ServiceUnavailable);
+        if (result.HasError<Application.Updates.NoNewHistoryError>())
+            return Problem(message, statusCode: StatusCodes.Status400BadRequest,
+                extensions: ApiProblemDetails.WithCode(ApiProblemDetails.NoNewHistoryCode));
+        return Problem(message, statusCode: StatusCodes.Status400BadRequest);
     }
 }

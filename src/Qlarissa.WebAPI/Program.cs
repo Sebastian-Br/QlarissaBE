@@ -26,17 +26,23 @@ namespace Qlarissa.WebAPI;
 public class Program
 {
     private const string LivePriceHubPath = "/hubs/live-prices";
+    public const string AllowFrontendCorsPolicy = "AllowFrontend";
 
     public static void ConfigureGraphSettingsJson(JsonSerializerOptions options)
     {
         options.AllowOutOfOrderMetadataProperties = true;
     }
 
-    private static void AddDisplaySettingsRateLimiter(IServiceCollection services)
+    public static void AddDisplaySettingsRateLimiter(IServiceCollection services)
     {
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (context, _) =>
+            {
+                ApiProblemDetails.SetRetryAfterHeader(context);
+                return ValueTask.CompletedTask;
+            };
             options.AddPolicy("DisplaySettings", context =>
             {
                 var limits = context.RequestServices
@@ -186,6 +192,7 @@ public class Program
 
         builder.Services.AddControllers()
             .AddJsonOptions(options => ConfigureGraphSettingsJson(options.JsonSerializerOptions));
+        builder.Services.AddApiProblemDetails();
         // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         builder.Services.AddOpenApi();
         builder.Services.AddEndpointsApiExplorer();
@@ -260,7 +267,7 @@ public class Program
 
         builder.Services.AddCors(options =>
         {
-            options.AddPolicy("AllowFrontend",
+            options.AddPolicy(AllowFrontendCorsPolicy,
                 policy => policy
                     .WithOrigins(allowedFrontendOrigins)
                     .AllowAnyHeader()
@@ -269,8 +276,16 @@ public class Program
         });
 
         var app = builder.Build();
+        ConfigureRequestPipeline(app);
+        app.Run();
+    }
 
-        // Configure the HTTP request pipeline.
+    public static void ConfigureRequestPipeline(WebApplication app)
+    {
+        // Outermost, so that responses from every later middleware (including short-circuits) get problem+json bodies.
+        app.UseExceptionHandler();
+        app.UseStatusCodePages();
+
         if (app.Environment.IsDevelopment())
         {
             app.MapOpenApi();
@@ -278,18 +293,18 @@ public class Program
             app.UseSwaggerUI(); // https://localhost:7145/swagger
         }
 
-        app.UseMiddleware<ExceptionHandlingMiddleware>();
-        UseDisplaySettingsRequestSizeLimit(app);
         app.UseHttpsRedirection();
         app.UseRouting();
-        app.UseCors("AllowFrontend");
+        // Before any rejection, so browsers may read error responses (CORS headers are applied when the response starts).
+        app.UseCors(AllowFrontendCorsPolicy);
+        // Cheap header check, intentionally ahead of authentication and rate limiting.
+        UseDisplaySettingsRequestSizeLimit(app);
         app.UseAuthentication();
+        // Needs the authenticated user: the DisplaySettings policy is partitioned per user.
         app.UseRateLimiter();
         app.UseAuthorization();
         app.MapHub<LivePriceHub>(LivePriceHubPath, options =>
             options.CloseOnAuthenticationExpiration = true);
         app.MapControllers();
-
-        app.Run();
     }
 }

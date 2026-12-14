@@ -3,7 +3,7 @@ using Qlarissa.Domain.Securities;
 
 namespace Qlarissa.WebAPI.Models.Exchanges;
 
-public sealed class RecordMarketStateRequest
+public sealed class RecordMarketStateRequest : IValidatableObject
 {
     /// <summary>Exchange short name (e.g. NMS); the exchange must already exist.</summary>
     [Required]
@@ -16,6 +16,12 @@ public sealed class RecordMarketStateRequest
     /// <summary>UTC time the state was observed (not necessarily when the exchange transitioned).</summary>
     [Required]
     public DateTimeOffset? ObservedAtUtc { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (ObservedAtUtc is { Offset: var offset } && offset != TimeSpan.Zero)
+            yield return new ValidationResult("observedAtUtc must be UTC (offset 0).", [nameof(ObservedAtUtc)]);
+    }
 }
 
 public sealed class RecordMarketStateResponse
