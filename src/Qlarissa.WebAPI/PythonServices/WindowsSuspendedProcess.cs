@@ -146,7 +146,7 @@ internal static class WindowsSuspendedProcess
         }
         var value = Marshal.AllocHGlobal(IntPtr.Size);
         Marshal.WriteIntPtr(value, job.DangerousHandle);
-        if (!WindowsJobObject.Native.UpdateProcThreadAttribute(list, 0, WindowsJobObject.Native.PROC_THREAD_ATTRIBUTE_JOB_LIST, value, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
+        if (!WindowsJobObject.Native.UpdateProcThreadAttribute(list, 0, WindowsJobObject.Native.PROC_THREAD_ATTRIBUTE_JOB_LIST, value, nint.Size, IntPtr.Zero, IntPtr.Zero))
         {
             WindowsJobObject.Native.DeleteProcThreadAttributeList(list);
             Marshal.FreeHGlobal(list);

@@ -36,8 +36,8 @@ public abstract class GraphSettingsBase<TGraphSettings> : GraphSettingsBase wher
 {
     public override TGraphSettings ToDomainEntity() => new()
     {
-        DataSource = (Domain.Settings.Graph.GraphDataSource)DataSource,
-        PlotType = (Domain.Settings.Graph.PlotType)PlotType,
+        DataSource = DataSource,
+        PlotType = PlotType,
         Bounds = Bounds?.ToDomainEntity()
     };
 
