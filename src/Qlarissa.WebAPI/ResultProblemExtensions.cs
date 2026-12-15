@@ -1,5 +1,6 @@
 using FluentResults;
 using Microsoft.AspNetCore.Mvc;
+using Qlarissa.Application;
 using Qlarissa.Application.Settings;
 using Qlarissa.Application.Updates;
 
@@ -19,8 +20,9 @@ public static class ResultProblemExtensions
         string.Join(MessageSeparator, result.Errors.Select(error => error.Message));
 
     /// <summary>
-    /// 503 when an upstream is unreachable, 400 with <c>code: "no_new_history"</c> when the upstream had nothing newer,
-    /// 409 when the display settings quota would be exceeded, and 400 for every other failure.
+    /// 401 when the caller is not a known user, 404 when the entity does not exist, 503 when an upstream is unreachable,
+    /// 400 with <c>code: "no_new_history"</c> when the upstream had nothing newer, 409 when the display settings quota
+    /// would be exceeded, and 400 for every other failure.
     /// </summary>
     public static ObjectResult ToProblem(this ControllerBase controller, ResultBase result)
     {
@@ -28,6 +30,10 @@ public static class ResultProblemExtensions
             throw new ArgumentException("Only failed results can be mapped to a problem.", nameof(result));
 
         var detail = result.JoinMessages();
+        if (result.HasError<UnauthenticatedError>())
+            return controller.Problem(detail, statusCode: StatusCodes.Status401Unauthorized);
+        if (result.HasError<NotFoundError>())
+            return controller.Problem(detail, statusCode: StatusCodes.Status404NotFound);
         if (result.HasError<NetworkUnavailableError>())
             return controller.Problem(detail, statusCode: StatusCodes.Status503ServiceUnavailable);
         if (result.HasError<NoNewHistoryError>())

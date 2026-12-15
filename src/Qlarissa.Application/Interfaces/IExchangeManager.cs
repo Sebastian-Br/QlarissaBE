@@ -13,8 +13,8 @@ public interface IExchangeManager
         DateTime observedAtUtc,
         CancellationToken cancellationToken);
 
-    /// <summary>Latest observations newest first; a successful null value means the exchange does not exist. A failed result means invalid input.</summary>
-    Task<Result<IReadOnlyList<ExchangeMarketObservation>?>> GetRecentMarketStatesAsync(
+    /// <summary>Latest observations newest first. Fails with <see cref="NotFoundError"/> for an unknown exchange; any other failure means invalid input.</summary>
+    Task<Result<IReadOnlyList<ExchangeMarketObservation>>> GetRecentMarketStatesAsync(
         string? exchangeShortName,
         int? count,
         CancellationToken cancellationToken);

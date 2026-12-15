@@ -35,7 +35,7 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
             RecordObservationOutcome.Recorded => Ok(new RecordMarketStateResponse { Recorded = true }),
             RecordObservationOutcome.Unchanged => Ok(new RecordMarketStateResponse { Recorded = false }),
             RecordObservationOutcome.Stale => Problem("The observation is older than the latest recorded state.", statusCode: StatusCodes.Status409Conflict),
-            RecordObservationOutcome.UnknownExchange => UnknownExchange(request.ExchangeShortName),
+            RecordObservationOutcome.UnknownExchange => Problem($"Exchange '{request.ExchangeShortName}' does not exist.", statusCode: StatusCodes.Status404NotFound),
             _ => throw new InvalidOperationException($"Unhandled outcome {result.Value}.")
         };
     }
@@ -54,12 +54,7 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
         var result = await _exchangeManager.GetRecentMarketStatesAsync(shortName, count, cancellationToken);
         if (result.IsFailed)
             return this.ToProblem(result);
-        if (result.Value is null)
-            return UnknownExchange(shortName);
 
         return Ok(result.Value.Select(MarketStateObservation.FromDomainEntity).ToArray());
     }
-
-    private ActionResult UnknownExchange(string? shortName) =>
-        Problem($"Exchange '{shortName}' does not exist.", statusCode: StatusCodes.Status404NotFound);
 }

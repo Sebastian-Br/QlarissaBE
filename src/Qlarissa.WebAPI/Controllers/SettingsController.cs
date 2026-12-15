@@ -34,6 +34,8 @@ public sealed class SettingsController(
             return InvalidQuery(nameof(dataSources), "Unknown graph data source.");
 
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var requested = dataSources.Distinct().Select(source => (Domain.Settings.Graph.GraphDataSource)source).ToArray();
         var graphSettings = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, requested);
         return graphSettings.Select(GraphSettingsBase.FromDomainEntity).ToArray();
@@ -43,6 +45,8 @@ public sealed class SettingsController(
     public async Task<IActionResult> AddOrUpdateGraphSettingAsync([FromBody] GraphSettingsBase graphSetting)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         await _settingsManager.AddOrUpdateGraphSettingAsync(user.Value.Id, graphSetting.ToDomainEntity());
         return Ok();
     }
@@ -56,6 +60,8 @@ public sealed class SettingsController(
             return InvalidQuery(nameof(deviceProfile), "Unknown device profile.");
 
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var settings = await _settingsManager.GetDisplaySettingsAsync(user.Value.Id, deviceProfile);
         return Ok(new Models.Settings.DisplaySettingsSnapshot(
             _displaySettingsOptions.SyncDebounceMilliseconds,
@@ -73,6 +79,8 @@ public sealed class SettingsController(
     public async Task<IActionResult> SyncDisplaySettingsAsync([FromBody] Models.Settings.SyncDisplaySettingsRequest request)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var result = await _settingsManager.SyncDisplaySettingsAsync(
             user.Value.Id,
             request.DeviceProfile,

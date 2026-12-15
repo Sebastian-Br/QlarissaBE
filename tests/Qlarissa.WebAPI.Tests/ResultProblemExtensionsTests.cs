@@ -1,6 +1,7 @@
 using FluentResults;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Qlarissa.Application;
 using Qlarissa.Application.Settings;
 using Qlarissa.Application.Updates;
 
@@ -20,6 +21,13 @@ public class ResultProblemExtensionsTests
     [Fact]
     public void TypedErrors_MapToTheirStatus_AndOtherFailuresTo400()
     {
+        ToProblem(Result.Fail(new UnauthenticatedError("who?")), out var unauthenticatedStatus);
+        Assert.Equal(StatusCodes.Status401Unauthorized, unauthenticatedStatus);
+
+        var notFound = ToProblem(Result.Fail(new NotFoundError("Security with ID '1' not found.")), out var notFoundStatus);
+        Assert.Equal(StatusCodes.Status404NotFound, notFoundStatus);
+        Assert.Equal("Security with ID '1' not found.", notFound.Detail);
+
         var unavailable = ToProblem(Result.Fail(new NetworkUnavailableError("down")), out var unavailableStatus);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, unavailableStatus);
         Assert.DoesNotContain(ApiProblemDetails.CodeExtension, unavailable.Extensions.Keys);

@@ -39,25 +39,27 @@ public class SecurityManagerTests
             }
         };
 
-        var result = Assert.IsType<Stock>(await manager.GetSecurityAsync(42, settings, CancellationToken.None));
+        var result = Assert.IsType<Stock>((await manager.GetSecurityAsync(42, settings, CancellationToken.None)).Value);
         Assert.Equal(expectedDays, result.PriceHistory.Select(point => point.Date.Day));
         Assert.Equal("TEST", result.Symbol);
         Assert.Equal("isin", result.ISIN);
-        var unfiltered = await manager.GetSecurityAsync(42, null, CancellationToken.None);
+        var unfiltered = (await manager.GetSecurityAsync(42, null, CancellationToken.None)).Value;
         Assert.Same(security, unfiltered);
-        Assert.Equal([3, 1, 5, 2, 4], unfiltered!.PriceHistory.Select(point => point.Date.Day));
+        Assert.Equal([3, 1, 5, 2, 4], unfiltered.PriceHistory.Select(point => point.Date.Day));
     }
 
     [Fact]
-    public async Task GetSecurityAsync_NullBoundsDoesNotFilterAndMissingSecurityReturnsNull()
+    public async Task GetSecurityAsync_NullBoundsDoesNotFilterAndMissingSecurityIsNotFound()
     {
         var security = new Stock { PriceHistory = [new DailyPrice { Date = new DateOnly(2025, 1, 1) }] };
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityFromCacheAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(security);
         var manager = CreateManager(repository.Object);
 
-        Assert.Same(security, await manager.GetSecurityAsync(1, new SecurityGraphSettings(), CancellationToken.None));
-        Assert.Null(await manager.GetSecurityAsync(2, new SecurityGraphSettings { Bounds = new Bounds { StartDate = new DateOnly(2025, 1, 1) } }, CancellationToken.None));
+        Assert.Same(security, (await manager.GetSecurityAsync(1, new SecurityGraphSettings(), CancellationToken.None)).Value);
+        var missing = await manager.GetSecurityAsync(2, new SecurityGraphSettings { Bounds = new Bounds { StartDate = new DateOnly(2025, 1, 1) } }, CancellationToken.None);
+        Assert.True(missing.HasError<NotFoundError>());
+        Assert.Equal("Security with ID '2' not found.", Assert.Single(missing.Errors).Message);
     }
 
     private static (Mock<ISecurityRepository> repo, Mock<IMarketDataClient> client, Mock<Updates.INetworkConnectivityMonitor> net, SecurityManager manager) UpdateSetup(DateOnly lastDate, bool online = true)

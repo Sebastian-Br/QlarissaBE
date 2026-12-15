@@ -106,6 +106,8 @@ public class SecurityGetHttpTests
 
         using var missing = await client.GetAsync("/api/Security/Get?id=99&asTotalReturn=true");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("Security with ID '99' not found.",
+            JsonDocument.Parse(await missing.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
         using var invalid = await client.GetAsync("/api/Security/Get?id=42&startDate=not-a-date");
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     }

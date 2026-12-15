@@ -77,16 +77,28 @@ public class ExchangeManagerTests
     }
 
     [Fact]
-    public async Task GetRecent_UnknownExchangeIsSuccessfulNull()
+    public async Task GetRecent_UnknownExchangeFailsWithNotFound()
     {
         var (manager, repo) = Create();
         repo.Setup(r => r.GetRecentMarketStatesAsync("XXX", 10, default)).ReturnsAsync((IReadOnlyList<ExchangeMarketObservation>?)null);
 
         var result = await manager.GetRecentMarketStatesAsync("XXX", null, default);
 
-        Assert.True(result.IsSuccess);
-        Assert.Null(result.Value);
+        Assert.True(result.HasError<NotFoundError>());
+        Assert.Equal("Exchange 'XXX' does not exist.", Assert.Single(result.Errors).Message);
     }
+
+    [Fact]
+    public async Task GetRecent_InvalidInputIsNotNotFound()
+    {
+        var (manager, _) = Create();
+
+        var result = await manager.GetRecentMarketStatesAsync(" XXX", null, default);
+
+        Assert.True(result.IsFailed);
+        Assert.False(result.HasError<NotFoundError>());
+    }
+
     [Theory]
     [InlineData(null, 10)]
     [InlineData(1, 1)]

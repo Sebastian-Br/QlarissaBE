@@ -105,15 +105,11 @@ public class QlarissaUserManager(
         var userId = user?.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? user?.FindFirst("sub")?.Value;
         if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Result.Fail("Error retrieving user.");
-        }
+            return Result.Fail(new UnauthenticatedError("Error retrieving user."));
 
         var resultUser = await _userRepository.GetByIdAsync(userId);
         if (resultUser == null)
-        {
-            return Result.Fail("Error retrieving user.");
-        }
+            return Result.Fail(new UnauthenticatedError("Error retrieving user."));
 
         return resultUser;
     }

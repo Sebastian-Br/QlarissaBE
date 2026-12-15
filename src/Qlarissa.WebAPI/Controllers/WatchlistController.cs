@@ -18,6 +18,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<ActionResult<WatchlistMinimal>> AddWatchlistAsync(WatchlistMinimal watchlistMinimal)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var addedWatchlist = await _watchlistManager.AddWatchlistAsync(watchlistMinimal.ToDomainEntity(), user.Value.Id);
         return Ok(WatchlistMinimal.FromDomainEntity(addedWatchlist));
     }
@@ -26,6 +28,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<IActionResult> RemoveWatchlistAsync([FromQuery] int watchlistId)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         await _watchlistManager.RemoveWatchlistAsync(watchlistId, user.Value.Id);
         return Ok();
     }
@@ -34,6 +38,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<ActionResult<WatchlistMinimal>> UpdateWatchlistAsync(WatchlistMinimal watchlist)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var updatedWatchlist = await _watchlistManager.UpdateWatchlistAsync(watchlist.ToDomainEntity(), user.Value.Id);
         return Ok(WatchlistMinimal.FromDomainEntity(updatedWatchlist));
     }
@@ -42,6 +48,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<IActionResult> WatchSecurityAsync([FromQuery] int watchlistId, [FromQuery] int securityId)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         await _watchlistManager.WatchSecurityAsync(watchlistId, securityId, user.Value.Id);
         return Ok();
     }
@@ -50,6 +58,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<IActionResult> UnwatchSecurityAsync([FromQuery] int watchlistId, [FromQuery] int securityId)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         await _watchlistManager.UnwatchSecurityAsync(watchlistId, securityId, user.Value.Id);
         return Ok();
     }
@@ -58,6 +68,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<ActionResult<IEnumerable<int>>> GetWatchlistIdsForSecurityAsync([FromQuery] int securityId)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var watchlistIds = await _watchlistManager.GetWatchlistsForSecurityAsync(securityId, user.Value.Id);
         return Ok(watchlistIds);
     }
@@ -66,6 +78,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<ActionResult<IEnumerable<Watchlist>>> GetAllWatchlistsAsync(CancellationToken cancellationToken)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var domainWatchlists = await _watchlistManager.GetAllWatchlistsAsync(user.Value.Id, cancellationToken);
         return Ok(domainWatchlists.Select(Watchlist.FromDomainEntity));
     }
@@ -74,6 +88,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<ActionResult<IEnumerable<WatchlistMinimal>>> GetWatchlistsMinimalAsync()
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var domainWatchlists = await _watchlistManager.GetWatchlistsMinimalAsync(user.Value.Id);
         return Ok(domainWatchlists.Select(WatchlistMinimal.FromDomainEntity));
     }
@@ -82,6 +98,8 @@ public class WatchlistController(IQlarissaUserManager userManager, IWatchlistMan
     public async Task<ActionResult<IEnumerable<Watchlist>>> GetPinnedWatchlistsAsync(CancellationToken cancellationToken)
     {
         var user = await _userManager.GetAsync(User);
+        if (user.IsFailed)
+            return this.ToProblem(user);
         var domainWatchlists = await _watchlistManager.GetPinnedWatchlistsAsync(user.Value.Id, cancellationToken);
         return Ok(domainWatchlists.Select(Watchlist.FromDomainEntity));
     }

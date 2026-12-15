@@ -29,7 +29,7 @@ public sealed class SecurityManager(
 
     readonly ILivePriceService _livePriceService = livePriceService ?? throw new ArgumentNullException(nameof(livePriceService));
 
-    public async Task<PubliclyTradedSecurityBase?> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken)
+    public async Task<Result<PubliclyTradedSecurityBase>> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken)
     {
         if (settings?.AsTotalReturn == true)
         {
@@ -38,7 +38,7 @@ public sealed class SecurityManager(
 
             var cached = await _securityRepository.GetSecurityAsTotalReturnFromCacheAsync(id, cancellationToken);
             if (cached is null)
-                return null;
+                return SecurityNotFound(id);
 
             // The cached instance is shared across users and settings: scale into new points and return a copy.
             return cached.WithPriceHistory([], TotalReturnCalculator.Scale(cached.PriceHistoryAsTotalReturns, settings));
@@ -46,7 +46,7 @@ public sealed class SecurityManager(
 
         var security = await _securityRepository.GetSecurityFromCacheAsync(id, cancellationToken);
         if (security is null)
-            return null;
+            return SecurityNotFound(id);
 
         var bounds = settings?.Bounds;
         if (bounds is null || (bounds.StartDate is null && bounds.EndDate is null))
@@ -60,6 +60,10 @@ public sealed class SecurityManager(
         // Must return a new instance of the security, otherwise the cached security will be modified.
         return security.WithPriceHistory(history);
     }
+
+    private static Result<PubliclyTradedSecurityBase> SecurityNotFound(int id) =>
+        Result.Fail(new NotFoundError($"Security with ID '{id}' not found."));
+
     public async Task<Result<string>> AddSecurityAsync(string securityTickerSymbol, CancellationToken cancellationToken)
     {
         if (await _securityRepository.SecurityExistsAsync(securityTickerSymbol))

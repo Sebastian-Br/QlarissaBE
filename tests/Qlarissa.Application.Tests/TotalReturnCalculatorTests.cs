@@ -169,12 +169,12 @@ public class TotalReturnCalculatorTests
         var cachedValues = cached.PriceHistoryAsTotalReturns.Select(p => p.Value).ToArray();
         var (manager, repository) = CreateManager(cached);
 
-        var fromSecond = await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, Bounds = new Bounds { StartDate = D(2) } }, CancellationToken.None);
-        var otherBase = await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, TotalReturnBaseValue = 1 }, CancellationToken.None);
+        var fromSecond = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, Bounds = new Bounds { StartDate = D(2) } }, CancellationToken.None)).Value;
+        var otherBase = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, TotalReturnBaseValue = 1 }, CancellationToken.None)).Value;
 
-        Assert.Empty(fromSecond!.PriceHistory);
+        Assert.Empty(fromSecond.PriceHistory);
         Assert.Equal([100, 110, 220], fromSecond.PriceHistoryAsTotalReturns.Select(p => p.Value).ToArray(), new DoubleComparer());
-        Assert.Equal(1, otherBase!.PriceHistoryAsTotalReturns[0].Value);
+        Assert.Equal(1, otherBase.PriceHistoryAsTotalReturns[0].Value);
         Assert.NotSame(cached, fromSecond);
         Assert.Equal(cachedValues, cached.PriceHistoryAsTotalReturns.Select(p => p.Value).ToArray());
         Assert.Equal(4, cached.PriceHistoryAsTotalReturns.Count);
@@ -183,7 +183,7 @@ public class TotalReturnCalculatorTests
     }
 
     [Fact]
-    public async Task GetSecurityAsync_TotalReturnRejectsBadBaseAndReturnsNullForMissingSecurity()
+    public async Task GetSecurityAsync_TotalReturnRejectsBadBaseAndFailsWithNotFoundForMissingSecurity()
     {
         var (manager, _) = CreateManager(CachedTotalReturn(new Stock { PriceHistory = [Price(1, 4), Price(2, 6)] }));
 
@@ -191,7 +191,7 @@ public class TotalReturnCalculatorTests
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
                 manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, TotalReturnBaseValue = bad }, CancellationToken.None));
 
-        Assert.Null(await manager.GetSecurityAsync(2, new SecurityGraphSettings { AsTotalReturn = true }, CancellationToken.None));
+        Assert.True((await manager.GetSecurityAsync(2, new SecurityGraphSettings { AsTotalReturn = true }, CancellationToken.None)).HasError<NotFoundError>());
     }
 
     [Fact]
@@ -202,10 +202,10 @@ public class TotalReturnCalculatorTests
         repository.Setup(repo => repo.GetSecurityFromCacheAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(stock);
         var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), Mock.Of<Qlarissa.Application.Updates.INetworkConnectivityMonitor>());
 
-        Assert.Same(stock, await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds() }, CancellationToken.None));
-        var bounded = await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds { EndDate = D(2) } }, CancellationToken.None);
+        Assert.Same(stock, (await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds() }, CancellationToken.None)).Value);
+        var bounded = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds { EndDate = D(2) } }, CancellationToken.None)).Value;
 
-        Assert.Equal([1, 2], bounded!.PriceHistory.Select(p => p.Date.Day));
+        Assert.Equal([1, 2], bounded.PriceHistory.Select(p => p.Date.Day));
         Assert.Empty(bounded.PriceHistoryAsTotalReturns);
         Assert.Equal(3, stock.PriceHistory.Count);
         repository.Verify(repo => repo.GetSecurityAsTotalReturnFromCacheAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);

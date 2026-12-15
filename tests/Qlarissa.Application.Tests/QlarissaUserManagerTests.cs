@@ -126,7 +126,7 @@ public class QlarissaUserManagerTests
         userRepositoryMock.Setup(x => x.GetAsync(userName)).ReturnsAsync(user);
         var sut = CreateManager(userRepositoryMock.Object, jwtServiceMock.Object);
         var result = await sut.GetAsync(null!);
-        Assert.True(result.IsFailed);
+        Assert.True(result.HasError<UnauthenticatedError>());
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public class QlarissaUserManagerTests
         userRepositoryMock.Setup(x => x.GetByIdAsync("user-id")).ReturnsAsync(null as QlarissaUser);
         var sut = CreateManager(userRepositoryMock.Object, jwtServiceMock.Object);
         var result = await sut.GetAsync(principal);
-        Assert.True(result.IsFailed);
+        Assert.True(result.HasError<UnauthenticatedError>());
     }
 
     [Fact]

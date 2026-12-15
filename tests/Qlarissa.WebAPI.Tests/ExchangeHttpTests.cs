@@ -130,7 +130,10 @@ public class ExchangeHttpTests
         using (var r = await client.SendAsync(Post(Body(state: "PRE"))))
             Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
         using (var r = await client.SendAsync(Post(Body(exchange: "XXX"))))
+        {
             Assert.Equal(HttpStatusCode.NotFound, r.StatusCode);
+            Assert.Equal("Exchange 'XXX' does not exist.", (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("detail").GetString());
+        }
     }
 
     [Theory]
@@ -180,6 +183,8 @@ public class ExchangeHttpTests
         }
         using var unknown = await client.GetAsync("/api/Exchange/GetMarketStateHistory?shortName=XXX");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal("Exchange 'XXX' does not exist.",
+            JsonDocument.Parse(await unknown.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
     }
 
     [Theory]

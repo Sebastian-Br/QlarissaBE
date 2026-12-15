@@ -205,6 +205,8 @@ public class ProblemDetailsHttpTests
     {
         await using var api = await new TestApi().StartAsync(maxRequestBodyBytes: 100);
         var oversized = $$"""{"deviceProfile":0,"changes":[{"key":"theme","value":"{{new string('x', 400)}}"}]}""";
+        // The server rejects before reading the body and may then drop the connection; don't let a later request reuse it.
+        api.Client.DefaultRequestHeaders.ConnectionClose = true;
 
         using var declared = await api.SendAsync(HttpMethod.Put, SyncPath, oversized);
         await AssertProblemAsync(declared, HttpStatusCode.RequestEntityTooLarge);
@@ -258,6 +260,22 @@ public class ProblemDetailsHttpTests
 
         var problem = await AssertProblemAsync(response, HttpStatusCode.BadRequest);
         Assert.True(problem.GetProperty("errors").TryGetProperty("dataSources", out _));
+    }
+
+    [Fact]
+    public async Task UnresolvableAuthenticatedUser_IsUnauthorizedProblem_AndNeverReachesManager()
+    {
+        await using var api = await new TestApi().StartAsync();
+        api.Users.Setup(users => users.GetAsync(It.IsAny<ClaimsPrincipal>()))
+            .ReturnsAsync(Result.Fail<Domain.QlarissaUser>(new Application.UnauthenticatedError("Error retrieving user.")));
+
+        using var read = await api.SendAsync(HttpMethod.Get, "/api/Settings/GetDisplaySettings?deviceProfile=0");
+        var problem = await AssertProblemAsync(read, HttpStatusCode.Unauthorized);
+        Assert.Equal("Error retrieving user.", problem.GetProperty("detail").GetString());
+
+        using var sync = await api.SendAsync(HttpMethod.Put, SyncPath, ValidSyncBody);
+        await AssertProblemAsync(sync, HttpStatusCode.Unauthorized);
+        api.Settings.VerifyNoOtherCalls();
     }
 
     [Fact]

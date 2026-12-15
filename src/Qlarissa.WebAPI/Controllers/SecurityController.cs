@@ -69,20 +69,17 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         {
             var user = await _userManager.GetAsync(User);
             if (user.IsFailed)
-                return Problem(user.JoinMessages(), statusCode: StatusCodes.Status401Unauthorized);
+                return this.ToProblem(user);
 
             var stored = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, [GraphDataSource.Security]);
             settings = stored.OfType<SecurityGraphSettings>().FirstOrDefault() ?? new SecurityGraphSettings();
         }
 
         var security = await _securityManager.GetSecurityAsync(id, settings, cancellationToken);
-        if (security == null)
-        {
-            return Problem($"Security with ID '{id}' not found.", statusCode: StatusCodes.Status404NotFound);
-        }
+        if (security.IsFailed)
+            return this.ToProblem(security);
 
-        var webApiModel = Models.Security.Base.PubliclyTradedSecurityBase.FromDomainEntity(security);
-        return Ok(webApiModel);
+        return Ok(Models.Security.Base.PubliclyTradedSecurityBase.FromDomainEntity(security.Value));
     }
 
     /// <summary>

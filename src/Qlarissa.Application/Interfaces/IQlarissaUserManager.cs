@@ -13,6 +13,7 @@ public interface IQlarissaUserManager
 
     Task RevokeRefreshTokenAsync(string refreshToken);
 
+    /// <summary>Fails with <see cref="UnauthenticatedError"/> when the principal does not identify a known user.</summary>
     Task<Result<QlarissaUser>> GetAsync(ClaimsPrincipal user);
 
     Task<Result> RegisterAsync(string username, string email, int displayCurrencyId, string password);

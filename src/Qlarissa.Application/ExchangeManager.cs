@@ -36,18 +36,21 @@ public sealed class ExchangeManager(
             name.Value, parsed, observedAtUtc, _options.MaxObservationsPerExchange, cancellationToken));
     }
 
-    public async Task<Result<IReadOnlyList<ExchangeMarketObservation>?>> GetRecentMarketStatesAsync(
+    public async Task<Result<IReadOnlyList<ExchangeMarketObservation>>> GetRecentMarketStatesAsync(
         string? exchangeShortName,
         int? count,
         CancellationToken cancellationToken)
     {
         var name = ValidateShortName(exchangeShortName);
-        if (name.IsFailed) return name.ToResult<IReadOnlyList<ExchangeMarketObservation>?>();
+        if (name.IsFailed) return name.ToResult<IReadOnlyList<ExchangeMarketObservation>>();
         var requested = count ?? _options.DefaultRecentCount;
         if (requested < 1 || requested > _options.MaxRecentCount)
             return Result.Fail($"count must be between 1 and {_options.MaxRecentCount}.");
 
-        return Result.Ok(await _repository.GetRecentMarketStatesAsync(name.Value, requested, cancellationToken));
+        var observations = await _repository.GetRecentMarketStatesAsync(name.Value, requested, cancellationToken);
+        if (observations is null)
+            return Result.Fail(new NotFoundError($"Exchange '{name.Value}' does not exist."));
+        return Result.Ok(observations);
     }
 
     private static Result<string> ValidateShortName(string? value)
