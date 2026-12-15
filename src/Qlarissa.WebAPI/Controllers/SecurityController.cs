@@ -22,9 +22,7 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         var result = await _securityManager.AddSecurityAsync(tickerSymbol, cancellationToken);
 
         if(result.IsFailed)
-        {
-            return Problem(string.Join("; ", result.Errors.Select(e => e.Message)), statusCode: StatusCodes.Status400BadRequest);
-        }
+            return this.ToProblem(result);
 
         return Ok(result.Value);
     }
@@ -71,7 +69,7 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         {
             var user = await _userManager.GetAsync(User);
             if (user.IsFailed)
-                return Problem(string.Join("; ", user.Errors.Select(error => error.Message)), statusCode: StatusCodes.Status401Unauthorized);
+                return Problem(user.JoinMessages(), statusCode: StatusCodes.Status401Unauthorized);
 
             var stored = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, [GraphDataSource.Security]);
             settings = stored.OfType<SecurityGraphSettings>().FirstOrDefault() ?? new SecurityGraphSettings();
@@ -95,15 +93,6 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
     public async Task<IActionResult> Update([FromQuery] int id, CancellationToken cancellationToken)
     {
         var result = await _securityManager.UpdateSecurityAsync(id, cancellationToken);
-        if (result.IsSuccess)
-            return Ok();
-
-        var message = string.Join(". ", result.Errors.Select(e => e.Message));
-        if (result.HasError<Application.Updates.NetworkUnavailableError>())
-            return Problem(message, statusCode: StatusCodes.Status503ServiceUnavailable);
-        if (result.HasError<Application.Updates.NoNewHistoryError>())
-            return Problem(message, statusCode: StatusCodes.Status400BadRequest,
-                extensions: ApiProblemDetails.WithCode(ApiProblemDetails.NoNewHistoryCode));
-        return Problem(message, statusCode: StatusCodes.Status400BadRequest);
+        return result.IsSuccess ? Ok() : this.ToProblem(result);
     }
 }

@@ -184,7 +184,7 @@ public class ProblemDetailsHttpTests
         api.Settings.SetupSequence(settings => settings.SyncDisplaySettingsAsync("user-1", Domain.Settings.DeviceProfile.Desktop,
                 It.IsAny<IReadOnlyCollection<Domain.Settings.DisplaySettingChange>>()))
             .ReturnsAsync(Result.Fail(new DisplaySettingsQuotaExceededError(3000)))
-            .ReturnsAsync(Result.Fail("Display setting value exceeds 4000 characters."))
+            .ReturnsAsync(Result.Fail("Display setting value exceeds 4000 characters.").WithError("Display setting key is reserved."))
             .ReturnsAsync(Result.Ok());
 
         using var quota = await api.SendAsync(HttpMethod.Put, SyncPath, ValidSyncBody);
@@ -193,7 +193,8 @@ public class ProblemDetailsHttpTests
 
         using var invalid = await api.SendAsync(HttpMethod.Put, SyncPath, ValidSyncBody);
         var invalidProblem = await AssertProblemAsync(invalid, HttpStatusCode.BadRequest);
-        Assert.Equal("Display setting value exceeds 4000 characters.", invalidProblem.GetProperty("detail").GetString());
+        Assert.Equal("Display setting value exceeds 4000 characters.\nDisplay setting key is reserved.",
+            invalidProblem.GetProperty("detail").GetString());
 
         using var ok = await api.SendAsync(HttpMethod.Put, SyncPath, ValidSyncBody);
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);

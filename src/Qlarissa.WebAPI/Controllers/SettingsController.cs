@@ -78,13 +78,7 @@ public sealed class SettingsController(
             request.DeviceProfile,
             request.Changes.Select(change => change.ToDomainEntity()).ToArray());
 
-        if (result.IsSuccess)
-            return Ok();
-
-        var status = result.HasError<DisplaySettingsQuotaExceededError>()
-            ? StatusCodes.Status409Conflict
-            : StatusCodes.Status400BadRequest;
-        return Problem(string.Join("; ", result.Errors.Select(error => error.Message)), statusCode: status);
+        return result.IsSuccess ? Ok() : this.ToProblem(result);
     }
 
     private ActionResult InvalidQuery(string parameter, string message)

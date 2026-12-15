@@ -23,10 +23,7 @@ public class AccountController(
     public async Task<IActionResult> RegisterAsync([FromBody] RegisterUserRequest request)
     {
         var result = await _qlarissaUserManager.RegisterAsync(request.Username, request.Email, request.DisplayCurrencyId, request.Password);
-        if (result.IsSuccess)
-            return Ok();
-
-        return Problem(string.Join("\n", result.Errors.Select(e => e.Message)), statusCode: StatusCodes.Status400BadRequest);
+        return result.IsSuccess ? Ok() : this.ToProblem(result);
     }
 
     [HttpPost]
@@ -41,7 +38,8 @@ public class AccountController(
             return Ok(new AccessTokenResponse(result.Value.AccessToken));
         }
 
-        return Problem(string.Join("\n", result.Errors.Select(e => e.Message)), statusCode: StatusCodes.Status401Unauthorized);
+        // Any login failure is an authentication failure, deliberately not mapped through ToProblem.
+        return Problem(result.JoinMessages(), statusCode: StatusCodes.Status401Unauthorized);
     }
 
     [HttpPost]

@@ -28,7 +28,7 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
         var result = await _exchangeManager.RecordMarketStateAsync(
             request.ExchangeShortName, request.State, request.ObservedAtUtc!.Value.UtcDateTime, cancellationToken);
         if (result.IsFailed)
-            return InvalidInput(result.Errors);
+            return this.ToProblem(result);
 
         return result.Value switch
         {
@@ -53,15 +53,12 @@ public sealed class ExchangeController(IExchangeManager exchangeManager) : Contr
     {
         var result = await _exchangeManager.GetRecentMarketStatesAsync(shortName, count, cancellationToken);
         if (result.IsFailed)
-            return InvalidInput(result.Errors);
+            return this.ToProblem(result);
         if (result.Value is null)
             return UnknownExchange(shortName);
 
         return Ok(result.Value.Select(MarketStateObservation.FromDomainEntity).ToArray());
     }
-
-    private ActionResult InvalidInput(IEnumerable<FluentResults.IError> errors) =>
-        Problem(string.Join(" ", errors.Select(e => e.Message)), statusCode: StatusCodes.Status400BadRequest);
 
     private ActionResult UnknownExchange(string? shortName) =>
         Problem($"Exchange '{shortName}' does not exist.", statusCode: StatusCodes.Status404NotFound);
