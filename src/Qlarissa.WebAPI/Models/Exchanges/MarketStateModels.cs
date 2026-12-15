@@ -19,7 +19,7 @@ public sealed class RecordMarketStateRequest : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (ObservedAtUtc is { Offset: var offset } && offset != TimeSpan.Zero)
+        if (ObservedAtUtc is DateTimeOffset observedAt && observedAt.Offset != TimeSpan.Zero)
             yield return new ValidationResult("observedAtUtc must be UTC (offset 0).", [nameof(ObservedAtUtc)]);
     }
 }

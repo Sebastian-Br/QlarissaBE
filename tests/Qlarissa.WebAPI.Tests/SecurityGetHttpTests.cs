@@ -93,7 +93,7 @@ public class SecurityGetHttpTests
         foreach (var badBase in new[] { "0", "-5", "NaN", "Infinity" })
         {
             using var badResponse = await client.GetAsync($"/api/Security/Get?id=42&asTotalReturn=true&totalReturnBaseValue={badBase}");
-            Assert.Equal(HttpStatusCode.BadRequest, badResponse.StatusCode);
+            Assert.Equal(new[] { "totalReturnBaseValue" }, await ValidationErrorKeysAsync(badResponse));
         }
 
         using var onlyStart = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42&startDate=2025-01-02");
@@ -104,12 +104,27 @@ public class SecurityGetHttpTests
         Assert.Equal(3, Dates(emptyBound!).Length);
         settings.Verify(manager => manager.GetGraphSettingsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);
 
+        using var numericBounds = await client.GetAsync("/api/Security/Get?id=42&start=1&end=2");
+        Assert.Equal(HttpStatusCode.OK, numericBounds.StatusCode);
+        settings.Verify(manager => manager.GetGraphSettingsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);
+
         using var missing = await client.GetAsync("/api/Security/Get?id=99&asTotalReturn=true");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal("Security with ID '99' not found.",
             JsonDocument.Parse(await missing.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString());
         using var invalid = await client.GetAsync("/api/Security/Get?id=42&startDate=not-a-date");
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(new[] { "startDate" }, await ValidationErrorKeysAsync(invalid));
+        using var invalidFlag = await client.GetAsync("/api/Security/Get?id=42&asTotalReturn=maybe");
+        Assert.Equal(new[] { "asTotalReturn" }, await ValidationErrorKeysAsync(invalidFlag));
+        settings.Verify(manager => manager.GetGraphSettingsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);
+    }
+
+    private static async Task<string[]> ValidationErrorKeysAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return problem.RootElement.GetProperty("errors").EnumerateObject().Select(error => error.Name).ToArray();
     }
 
     private static string?[] Dates(JsonDocument document) => document.RootElement.GetProperty("priceHistory")

@@ -542,7 +542,7 @@ public class PythonSupervisionLifecycleTests : IDisposable
     {
         for (var i = 0; i < 300; i++)
         {
-            if (File.Exists(file) && File.ReadAllText(file) is { Length: > 0 } text) return int.Parse(text);
+            if (File.Exists(file) && File.ReadAllText(file) is string text && text.Length > 0) return int.Parse(text);
             await Task.Delay(50);
         }
         throw new TimeoutException("pid file not written");

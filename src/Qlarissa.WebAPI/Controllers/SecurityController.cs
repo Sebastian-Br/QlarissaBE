@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Qlarissa.Application.Interfaces;
@@ -35,37 +34,11 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
     [HttpGet]
     public async Task<ActionResult<Models.Security.Base.PubliclyTradedSecurityBase>> GetAsync(
         [FromQuery] int id,
-        [FromQuery] bool? asTotalReturn,
-        [FromQuery] double? totalReturnBaseValue,
-        [FromQuery] DateOnly? startDate,
-        [FromQuery] DateOnly? endDate,
-        [FromQuery] double? start,
-        [FromQuery] double? end,
+        [FromQuery] Models.Settings.Graph.SecurityGraphSettingsQuery graphSettings,
         CancellationToken cancellationToken)
     {
-        SecurityGraphSettings? settings = null;
-        if (new object?[] { asTotalReturn, totalReturnBaseValue, startDate, endDate, start, end }.Any(value => value is not null))
-        {
-            var queryModel = new Models.Settings.Graph.SecurityGraphSettings
-            {
-                AsTotalReturn = asTotalReturn ?? false,
-                Bounds = startDate is null && endDate is null && start is null && end is null
-                    ? null
-                    : new Models.Settings.Bounds { StartDate = startDate, EndDate = endDate, Start = start, End = end }
-            };
-            if (totalReturnBaseValue is not null)
-                queryModel.TotalReturnBaseValue = totalReturnBaseValue.Value;
-
-            foreach (var error in queryModel.Validate(new ValidationContext(queryModel)))
-                foreach (var member in error.MemberNames.DefaultIfEmpty(string.Empty))
-                    ModelState.AddModelError(member, error.ErrorMessage ?? "Invalid graph settings.");
-            if (!ModelState.IsValid)
-                return ValidationProblem(ModelState);
-
-            settings = queryModel.ToDomainEntity();
-        }
-
-        if (settings is null)
+        SecurityGraphSettings settings;
+        if (graphSettings.IsEmpty)
         {
             var user = await _userManager.GetAsync(User);
             if (user.IsFailed)
@@ -74,6 +47,8 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
             var stored = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, [GraphDataSource.Security]);
             settings = stored.OfType<SecurityGraphSettings>().FirstOrDefault() ?? new SecurityGraphSettings();
         }
+        else
+            settings = graphSettings.ToSettings().ToDomainEntity();
 
         var security = await _securityManager.GetSecurityAsync(id, settings, cancellationToken);
         if (security.IsFailed)
