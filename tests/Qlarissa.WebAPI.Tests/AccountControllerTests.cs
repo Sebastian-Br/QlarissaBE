@@ -6,6 +6,7 @@ using Moq;
 using Qlarissa.Application.Models;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Settings;
+using Qlarissa.WebAPI.Authentication;
 using Qlarissa.WebAPI.Controllers;
 using Qlarissa.WebAPI.Models;
 
@@ -13,18 +14,14 @@ namespace Qlarissa.WebAPI.Tests;
 
 public class AccountControllerTests
 {
+    private static readonly RefreshRequestOriginPolicy OriginPolicy = new(["https://frontend.example", "http://localhost:3000"]);
+
     private static AccountController CreateController(Mock<IQlarissaUserManager> manager)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Cors:AllowedOrigins:0"] = "https://frontend.example"
-            })
-            .Build();
         var controller = new AccountController(
             manager.Object,
             Options.Create(new AuthTokenOptions()),
-            configuration);
+            OriginPolicy);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext()
@@ -38,9 +35,9 @@ public class AccountControllerTests
     {
         var qlarissaUserManagerMock = new Mock<IQlarissaUserManager>();
         var options = Options.Create(new AuthTokenOptions());
-        var configuration = new ConfigurationBuilder().Build();
-        Assert.Throws<ArgumentNullException>(() => new AccountController(null!, options, configuration));
-        Assert.NotNull(new AccountController(qlarissaUserManagerMock.Object, options, configuration));
+        Assert.Throws<ArgumentNullException>(() => new AccountController(null!, options, OriginPolicy));
+        Assert.Throws<ArgumentNullException>(() => new AccountController(qlarissaUserManagerMock.Object, options, null!));
+        Assert.NotNull(new AccountController(qlarissaUserManagerMock.Object, options, OriginPolicy));
     }
 
     [Fact]
@@ -123,13 +120,16 @@ public class AccountControllerTests
         Assert.IsType<ProblemDetails>(problem.Value);
     }
 
-    [Fact]
-    public async Task RefreshAsync_SucceedsAndRotatesHttpOnlyCookie()
+    [Theory]
+    [InlineData("https://frontend.example")]
+    [InlineData("http://localhost:3000")]
+    public async Task RefreshAsync_SucceedsAndRotatesHttpOnlyCookie(string origin)
     {
         var manager = new Mock<IQlarissaUserManager>();
         manager.Setup(item => item.RefreshAsync("old-refresh"))
             .ReturnsAsync(FluentResults.Result.Ok(new AuthenticationSession("new-access", "new-refresh")));
         var controller = CreateController(manager);
+        controller.HttpContext.Request.Headers.Origin = origin;
         controller.HttpContext.Request.Headers.Cookie = "qlarissa.refresh=old-refresh";
 
         var result = await controller.RefreshAsync();
@@ -165,6 +165,52 @@ public class AccountControllerTests
 
         Assert.IsType<UnauthorizedResult>(result);
         Assert.Contains("expires=", controller.Response.Headers.SetCookie.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("https://attacker.example")]
+    [InlineData("https://FRONTEND.example")]
+    [InlineData("https://frontend.example/")]
+    [InlineData("null")]
+    public async Task RefreshAndLogout_ForbidAnyOriginOtherThanAnExactConfiguredOne(string? origin)
+    {
+        var manager = new Mock<IQlarissaUserManager>();
+        var controller = CreateController(manager);
+        controller.HttpContext.Request.Headers.Origin = origin;
+        // The Referer is never used as a fallback for a missing or untrusted Origin.
+        controller.HttpContext.Request.Headers.Referer = "https://frontend.example/";
+        controller.HttpContext.Request.Headers.Cookie = "qlarissa.refresh=current-refresh";
+
+        Assert.IsType<ForbidResult>(await controller.RefreshAsync());
+        Assert.IsType<ForbidResult>(await controller.LogoutAsync());
+
+        Assert.Equal(0, controller.Response.Headers.SetCookie.Count);
+        manager.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Refresh_ChecksOriginBeforeTheRefreshCookie()
+    {
+        var manager = new Mock<IQlarissaUserManager>();
+        var allowed = CreateController(manager);
+        Assert.IsType<UnauthorizedResult>(await allowed.RefreshAsync());
+
+        var untrusted = CreateController(manager);
+        untrusted.HttpContext.Request.Headers.Origin = "https://attacker.example";
+        Assert.IsType<ForbidResult>(await untrusted.RefreshAsync());
+    }
+
+    [Fact]
+    public async Task Logout_WithoutRefreshCookie_StillClearsCookie()
+    {
+        var manager = new Mock<IQlarissaUserManager>();
+        var controller = CreateController(manager);
+
+        Assert.IsType<NoContentResult>(await controller.LogoutAsync());
+        Assert.Contains("expires=", controller.Response.Headers.SetCookie.ToString(), StringComparison.OrdinalIgnoreCase);
+        manager.VerifyNoOtherCalls();
     }
 
     [Fact]

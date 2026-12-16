@@ -1,3 +1,5 @@
+using Qlarissa.WebAPI.Authentication;
+
 namespace Qlarissa.WebAPI;
 
 public static class FrontendCorsServiceCollectionExtensions
@@ -5,14 +7,16 @@ public static class FrontendCorsServiceCollectionExtensions
     public const string PolicyName = "AllowFrontend";
 
     /// <summary>
-    /// Allows the frontend origins from Cors:AllowedOrigins to call the API with credentials (the refresh cookie).
-    /// Throws at startup unless every configured origin is an exact HTTP(S) origin.
+    /// Allows the frontend origins from Cors:AllowedOrigins to call the API with credentials (the refresh cookie), and
+    /// registers the <see cref="RefreshRequestOriginPolicy"/> for the same origins. Throws at startup unless every
+    /// configured origin is an exact HTTP(S) origin.
     /// </summary>
     public static IServiceCollection AddFrontendCors(this IServiceCollection services, IConfiguration configuration)
     {
         var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
         ValidateFrontendOrigins(allowedOrigins);
 
+        services.AddSingleton(new RefreshRequestOriginPolicy(allowedOrigins));
         return services.AddCors(options => options.AddPolicy(PolicyName, policy => policy
             .WithOrigins(allowedOrigins)
             .AllowAnyHeader()

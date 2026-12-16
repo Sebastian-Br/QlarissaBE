@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Options;
 using Qlarissa.Application.Settings;
 using Qlarissa.Application.Interfaces;
+using Qlarissa.WebAPI.Authentication;
 using Qlarissa.WebAPI.Models;
 
 namespace Qlarissa.WebAPI.Controllers;
@@ -11,13 +12,13 @@ namespace Qlarissa.WebAPI.Controllers;
 public class AccountController(
     IQlarissaUserManager userManager,
     IOptions<AuthTokenOptions> authTokenOptions,
-    IConfiguration configuration) : ControllerBase
+    RefreshRequestOriginPolicy refreshRequestOriginPolicy) : ControllerBase
 {
     private const string RefreshCookieName = "qlarissa.refresh";
     private const string RefreshCookiePath = "/api/Account";
     readonly IQlarissaUserManager _qlarissaUserManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
     private readonly AuthTokenOptions _authTokenOptions = authTokenOptions?.Value ?? throw new ArgumentNullException(nameof(authTokenOptions));
-    private readonly string[] _allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+    private readonly RefreshRequestOriginPolicy _refreshRequestOriginPolicy = refreshRequestOriginPolicy ?? throw new ArgumentNullException(nameof(refreshRequestOriginPolicy));
 
     [HttpPost]
     public async Task<IActionResult> RegisterAsync([FromBody] RegisterUserRequest request)
@@ -45,7 +46,7 @@ public class AccountController(
     [HttpPost]
     public async Task<IActionResult> RefreshAsync()
     {
-        if (!HasAllowedOrigin())
+        if (!_refreshRequestOriginPolicy.IsAllowed(Request))
             return Forbid();
 
         if (!Request.Cookies.TryGetValue(RefreshCookieName, out var refreshToken))
@@ -65,7 +66,7 @@ public class AccountController(
     [HttpPost]
     public async Task<IActionResult> LogoutAsync()
     {
-        if (!HasAllowedOrigin())
+        if (!_refreshRequestOriginPolicy.IsAllowed(Request))
             return Forbid();
 
         try
@@ -78,13 +79,6 @@ public class AccountController(
             DeleteRefreshCookie();
         }
         return NoContent();
-    }
-
-    private bool HasAllowedOrigin()
-    {
-        var origin = Request.Headers.Origin.ToString();
-        return !string.IsNullOrEmpty(origin)
-            && _allowedOrigins.Contains(origin, StringComparer.Ordinal);
     }
 
     private void SetRefreshCookie(string token)

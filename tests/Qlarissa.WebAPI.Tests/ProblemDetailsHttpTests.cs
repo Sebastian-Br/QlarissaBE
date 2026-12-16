@@ -64,8 +64,7 @@ public class ProblemDetailsHttpTests
             builder.Services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
             builder.Services.AddAuthorization();
-            builder.Services.AddCors(options => options.AddPolicy(FrontendCorsServiceCollectionExtensions.PolicyName,
-                policy => policy.WithOrigins(Origin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+            builder.Services.AddFrontendCors(builder.Configuration);
             builder.Services.AddDisplaySettingsRateLimiting();
             builder.Services.AddSignalR();
             builder.Services.AddControllers()
@@ -141,6 +140,17 @@ public class ProblemDetailsHttpTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal(403, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetInt32());
+    }
+
+    [Fact]
+    public async Task RefreshFromConfiguredFrontendOrigin_PassesOriginCheck()
+    {
+        await using var api = await new TestApi().StartAsync();
+
+        // The client sends the configured Origin; without a refresh cookie the request then fails authentication, not the origin check.
+        using var response = await api.SendAsync(HttpMethod.Post, "/api/Account/Refresh", authenticated: false);
+
+        await AssertProblemAsync(response, HttpStatusCode.Unauthorized);
     }
 
     [Fact]
