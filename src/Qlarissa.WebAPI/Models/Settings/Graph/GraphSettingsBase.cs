@@ -25,15 +25,23 @@ public class GraphSettingsBase : IValidatableObject
     public virtual Domain.Settings.Graph.GraphSettingBase ToDomainEntity() =>
         throw new InvalidOperationException("Graph settings require a valid data source.");
 
+    /// <summary>
+    /// False only for this base type. System.Text.Json creates it when a request body has no dataSource discriminator;
+    /// every graph settings type for a known data source overrides this with true.
+    /// </summary>
+    protected virtual bool HasKnownDataSource => false;
+
     public virtual IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (GetType() == typeof(GraphSettingsBase))
+        if (!HasKnownDataSource)
             yield return new ValidationResult("Graph settings require a valid dataSource.", ["dataSource"]);
     }
 }
 
 public abstract class GraphSettingsBase<TGraphSettings> : GraphSettingsBase where TGraphSettings : Domain.Settings.Graph.GraphSettingBase, new()
 {
+    protected override bool HasKnownDataSource => true;
+
     public override TGraphSettings ToDomainEntity() => new()
     {
         DataSource = DataSource,

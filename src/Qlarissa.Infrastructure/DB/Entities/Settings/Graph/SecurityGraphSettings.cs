@@ -34,9 +34,12 @@ public sealed class SecurityGraphSettings : GraphSettingsBase<Domain.Settings.Gr
         return domainEntity;
     }
 
-    public void UpdateFromDbEntity(SecurityGraphSettings dbEntity)
+    protected override void CopySpecificSettingsFrom(GraphSettingsBase dbEntity)
     {
-        AsTotalReturn = dbEntity.AsTotalReturn;
-        TotalReturnBaseValue = dbEntity.TotalReturnBaseValue;
+        if (dbEntity is not SecurityGraphSettings incoming)
+            throw UnsupportedSettingsType(dbEntity);
+
+        AsTotalReturn = incoming.AsTotalReturn;
+        TotalReturnBaseValue = incoming.TotalReturnBaseValue;
     }
 }

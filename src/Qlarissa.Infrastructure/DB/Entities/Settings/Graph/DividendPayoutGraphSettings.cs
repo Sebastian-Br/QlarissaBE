@@ -25,8 +25,11 @@ public class DividendPayoutGraphSettings : GraphSettingsBase<Domain.Settings.Gra
         return domainEntity;
     }
 
-    public void UpdateFromDbEntity(DividendPayoutGraphSettings dbEntity)
+    protected override void CopySpecificSettingsFrom(GraphSettingsBase dbEntity)
     {
-        IsSynchronizedWithSecurityGraph = dbEntity.IsSynchronizedWithSecurityGraph;
+        if (dbEntity is not DividendPayoutGraphSettings incoming)
+            throw UnsupportedSettingsType(dbEntity);
+
+        IsSynchronizedWithSecurityGraph = incoming.IsSynchronizedWithSecurityGraph;
     }
 }

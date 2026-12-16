@@ -32,16 +32,11 @@ public class Bounds
         End = domainEntity.End
     };
 
-    public Bounds? UpdateFromDbEntity(Bounds? dbEntity)
+    public void CopyFrom(Bounds incomingBounds)
     {
-        if (dbEntity is null)
-            return null;
-
-        StartDate = dbEntity.StartDate;
-        EndDate = dbEntity.EndDate;
-        Start = dbEntity.Start;
-        End = dbEntity.End;
-
-        return this;
+        StartDate = incomingBounds.StartDate;
+        EndDate = incomingBounds.EndDate;
+        Start = incomingBounds.Start;
+        End = incomingBounds.End;
     }
 }

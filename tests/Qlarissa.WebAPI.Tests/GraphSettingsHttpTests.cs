@@ -90,11 +90,14 @@ public class GraphSettingsHttpTests
         Assert.All(all.RootElement.EnumerateArray(), item =>
             Assert.Equal(1, item.EnumerateObject().Count(property => property.Name == "dataSource")));
 
-        foreach (var body in new[] { "{}", """{"DataSource":0}""", """{"dataSource":5}""", """{"dataSource":"0"}""" })
+        foreach (var (body, errorKey) in new[] { ("{}", "dataSource"), ("""{"DataSource":0}""", "dataSource"),         ("""{"dataSource":5}""", "$"), ("""{"dataSource":"0"}""", "$") })
         {
             using var response = await client.PutAsync("/api/Settings/AddOrUpdateGraphSetting",
                 new StringContent(body, Encoding.UTF8, "application/json"));
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    var expectedKeys = errorKey == "$" ? new[] { "$", "graphSetting" } : new[] { errorKey };
+                    Assert.Equal(expectedKeys, problem.RootElement.GetProperty("errors").EnumerateObject().Select(error => error.Name));
         }
     }
 

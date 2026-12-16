@@ -75,6 +75,28 @@ public class SettingsTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<GraphSettingsBase>(json, ApiJsonOptions));
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"DataSource":0}""")]
+    public void GraphSettings_WithoutDataSource_AreNotAValidSubtype(string json)
+    {
+        var model = JsonSerializer.Deserialize<GraphSettingsBase>(json, ApiJsonOptions)!;
+
+        var error = Assert.Single(model.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(model)));
+        Assert.Equal("Graph settings require a valid dataSource.", error.ErrorMessage);
+        Assert.Equal(new[] { "dataSource" }, error.MemberNames);
+        Assert.Equal("Graph settings require a valid data source.",
+            Assert.Throws<InvalidOperationException>(() => model.ToDomainEntity()).Message);
+    }
+
+    [Fact]
+    public void GraphSettingsSubtypes_PassTheDataSourceRule()
+    {
+        GraphSettingsBase[] subtypes = [new SecurityGraphSettings(), new DividendPayoutGraphSettings()];
+
+        Assert.All(subtypes, model => Assert.Empty(model.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(model))));
+    }
+
     [Fact]
     public async Task PutGraphSettings_PassesDerivedValuesToManager()
     {

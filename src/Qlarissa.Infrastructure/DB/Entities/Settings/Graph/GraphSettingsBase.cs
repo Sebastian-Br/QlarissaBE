@@ -22,7 +22,14 @@ public abstract class GraphSettingsBase
 
     public abstract Domain.Settings.Graph.GraphSettingBase ToDomainEntity();
 
+    /// <summary>
+    /// Copies the incoming settings onto this tracked entity. The key (UserId and DataSource) stays unchanged.
+    /// Throws when the incoming settings are of a different graph settings type.
+    /// </summary>
     public abstract void UpdateFromDbEntity(GraphSettingsBase dbEntity);
+
+    protected static NotImplementedException UnsupportedSettingsType(GraphSettingsBase dbEntity) =>
+        new("This GraphSettings type is unsupported " + dbEntity.GetType());
 }
 
 /// <summary>
@@ -53,30 +60,24 @@ public abstract class GraphSettingsBase<TGraphSettings> : GraphSettingsBase
     public override void UpdateFromDbEntity(GraphSettingsBase dbEntity)
     {
         PlotType = dbEntity.PlotType;
+        CopyBoundsFrom(dbEntity.Bounds);
+        CopySpecificSettingsFrom(dbEntity);
+    }
 
-        Bounds = dbEntity.Bounds is null
-            ? null
-            : new Bounds
-            {
-                StartDate = dbEntity.Bounds.StartDate,
-                EndDate = dbEntity.Bounds.EndDate,
-                Start = dbEntity.Bounds.Start,
-                End = dbEntity.Bounds.End
-            };
+    /// <summary>Copies the settings only this graph settings type has; throws via <see cref="GraphSettingsBase.UnsupportedSettingsType"/> for another type.</summary>
+    protected abstract void CopySpecificSettingsFrom(GraphSettingsBase dbEntity);
 
-        if (this is SecurityGraphSettings securityGraphSettingsEntity && dbEntity is SecurityGraphSettings incomingSecurityGraphSettings)
+    private void CopyBoundsFrom(Bounds? incomingBounds)
+    {
+        if (incomingBounds is null)
         {
-            securityGraphSettingsEntity.UpdateFromDbEntity(incomingSecurityGraphSettings);
+            Bounds = null;
+            return;
         }
-        else if (this is DividendPayoutGraphSettings dividendPayoutGraphSettingsEntity 
-            && dbEntity is DividendPayoutGraphSettings incomingDividendGraphSettings)
-        {
-            dividendPayoutGraphSettingsEntity.UpdateFromDbEntity(incomingDividendGraphSettings);
-        }
-        else
-        {
-            throw new NotImplementedException("This GraphSettings type is unsupported " + dbEntity.GetType());
-        }
+
+        // Bounds is owned by this entity in EF Core, so the tracked instance is updated instead of replaced.
+        Bounds ??= new Bounds();
+        Bounds.CopyFrom(incomingBounds);
     }
 }
 
