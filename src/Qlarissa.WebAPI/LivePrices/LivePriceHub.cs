@@ -7,6 +7,8 @@ namespace Qlarissa.WebAPI.LivePrices;
 [Authorize]
 public sealed class LivePriceHub(ILivePriceService livePriceService) : Hub
 {
+    public const string Path = "/hubs/live-prices";
+
     private readonly ILivePriceService _livePriceService = livePriceService ?? throw new ArgumentNullException(nameof(livePriceService));
 
     public async Task<IReadOnlyList<Domain.Securities.MarketData.LivePrice>> Subscribe(IEnumerable<string> symbols)

@@ -52,7 +52,7 @@ public sealed class SettingsController(
     }
 
     [HttpGet]
-    [EnableRateLimiting("DisplaySettings")]
+    [EnableRateLimiting(DisplaySettingsRequestLimits.RateLimitPolicyName)]
     public async Task<ActionResult<Models.Settings.DisplaySettingsSnapshot>>
         GetDisplaySettingsAsync([FromQuery] Domain.Settings.DeviceProfile deviceProfile)
     {
@@ -75,7 +75,7 @@ public sealed class SettingsController(
     /// 409 when the per-user quota would be exceeded, 413 for an oversized body, 429 when rate limited.
     /// </summary>
     [HttpPut]
-    [EnableRateLimiting("DisplaySettings")]
+    [EnableRateLimiting(DisplaySettingsRequestLimits.RateLimitPolicyName)]
     public async Task<IActionResult> SyncDisplaySettingsAsync([FromBody] Models.Settings.SyncDisplaySettingsRequest request)
     {
         var user = await _userManager.GetAsync(User);

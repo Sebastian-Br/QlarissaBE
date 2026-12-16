@@ -64,9 +64,9 @@ public class ProblemDetailsHttpTests
             builder.Services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
             builder.Services.AddAuthorization();
-            builder.Services.AddCors(options => options.AddPolicy(Program.AllowFrontendCorsPolicy,
+            builder.Services.AddCors(options => options.AddPolicy(FrontendCorsServiceCollectionExtensions.PolicyName,
                 policy => policy.WithOrigins(Origin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
-            Program.AddDisplaySettingsRateLimiter(builder.Services);
+            builder.Services.AddDisplaySettingsRateLimiting();
             builder.Services.AddSignalR();
             builder.Services.AddControllers()
                 .AddApplicationPart(typeof(SettingsController).Assembly)
