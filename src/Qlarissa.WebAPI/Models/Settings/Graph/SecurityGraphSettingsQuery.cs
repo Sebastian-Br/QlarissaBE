@@ -5,7 +5,7 @@ namespace Qlarissa.WebAPI.Models.Settings.Graph;
 
 /// <summary>
 /// Optional security graph settings as flat query parameters
-/// (<c>asTotalReturn</c>, <c>totalReturnBaseValue</c>, <c>startDate</c>, <c>endDate</c>, <c>start</c>, <c>end</c>).
+/// (asTotalReturn, totalReturnBaseValue, startDate, endDate, start, end).
 /// Values are nullable so that "not supplied" can be told apart from a default value.
 /// </summary>
 public sealed class SecurityGraphSettingsQuery : IValidatableObject
@@ -30,8 +30,8 @@ public sealed class SecurityGraphSettingsQuery : IValidatableObject
 
     private bool HasBounds => StartDate is not null || EndDate is not null || Start is not null || End is not null;
 
-    /// <summary>True when the request supplied no graph settings at all.</summary>
-    public bool IsEmpty => AsTotalReturn is null && TotalReturnBaseValue is null && !HasBounds;
+    /// <summary>True when the request supplied at least one graph setting.</summary>
+    public bool HasAnySettings() => AsTotalReturn is not null || TotalReturnBaseValue is not null || HasBounds;
 
     /// <summary>Omitted values take the <see cref="SecurityGraphSettings"/> defaults.</summary>
     public SecurityGraphSettings ToSettings()

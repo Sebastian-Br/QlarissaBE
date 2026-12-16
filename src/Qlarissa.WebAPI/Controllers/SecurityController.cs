@@ -38,7 +38,9 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
         CancellationToken cancellationToken)
     {
         SecurityGraphSettings settings;
-        if (graphSettings.IsEmpty)
+        if (graphSettings.HasAnySettings())
+            settings = graphSettings.ToSettings().ToDomainEntity();
+        else
         {
             var user = await _userManager.GetAsync(User);
             if (user.IsFailed)
@@ -47,8 +49,6 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
             var stored = await _settingsManager.GetGraphSettingsAsync(user.Value.Id, [GraphDataSource.Security]);
             settings = stored.OfType<SecurityGraphSettings>().FirstOrDefault() ?? new SecurityGraphSettings();
         }
-        else
-            settings = graphSettings.ToSettings().ToDomainEntity();
 
         var security = await _securityManager.GetSecurityAsync(id, settings, cancellationToken);
         if (security.IsFailed)
@@ -58,7 +58,7 @@ public class SecurityController(ISecurityManager securityManager, IQlarissaUserM
     }
 
     /// <summary>
-    /// Updates a security from the upstream. 400 with <c>code: "no_new_history"</c> when the upstream had nothing newer
+    /// Updates a security from the upstream. 400 with code "no_new_history" when the upstream had nothing newer
     /// (nothing changed), 503 when the upstream is unreachable, 400 for other failures.
     /// </summary>
     [HttpPost]

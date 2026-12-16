@@ -68,6 +68,12 @@ public class SecurityGetHttpTests
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var client = new HttpClient { BaseAddress = new Uri(address) };
 
+        var getParameters = app.Services.GetRequiredService<Microsoft.AspNetCore.Mvc.ApiExplorer.IApiDescriptionGroupCollectionProvider>()
+            .ApiDescriptionGroups.Items.SelectMany(group => group.Items)
+            .Single(description => description.RelativePath == "api/Security/Get")
+            .ParameterDescriptions.Select(parameter => parameter.Name).Order();
+        Assert.Equal(new[] { "asTotalReturn", "end", "endDate", "id", "start", "startDate", "totalReturnBaseValue" }, getParameters);
+
         using var stored = await client.GetFromJsonAsync<JsonDocument>("/api/Security/Get?id=42");
         Assert.Equal(new[] { "2025-01-01", "2025-01-02" }, Dates(stored!));
         settings.Verify(manager => manager.GetGraphSettingsAsync("user-1", It.IsAny<IReadOnlyCollection<GraphDataSource>>()), Times.Once);

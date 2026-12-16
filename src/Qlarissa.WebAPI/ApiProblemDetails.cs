@@ -8,10 +8,11 @@ using Microsoft.AspNetCore.WebUtilities;
 namespace Qlarissa.WebAPI;
 
 /// <summary>
-/// Every error response written by this API is an RFC 9457 <c>application/problem+json</c> body produced by the
-/// built-in ProblemDetails services: controller failures (<c>Problem</c>/<c>ValidationProblem</c>), MVC model validation,
-/// unhandled exceptions (<c>UseExceptionHandler</c>) and bodiless framework responses such as 401/403/404/405/413/429
-/// (<c>UseStatusCodePages</c>).
+/// Every error response written by this API is an RFC 9457 application/problem+json body produced by the
+/// built-in ProblemDetails services: controller failures (<see cref="Microsoft.AspNetCore.Mvc.ControllerBase.Problem(string?, string?, int?, string?, string?, IDictionary{string, object?}?)"/> /
+/// <see cref="Microsoft.AspNetCore.Mvc.ControllerBase.ValidationProblem(Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateDictionary)"/>), MVC model validation, unhandled exceptions
+/// (<see cref="ExceptionHandlerExtensions.UseExceptionHandler(IApplicationBuilder)"/>) and bodiless framework responses
+/// such as 401/403/404/405/413/429 (<see cref="StatusCodePagesExtensions.UseStatusCodePages(IApplicationBuilder)"/>).
 /// </summary>
 public static class ApiProblemDetails
 {
@@ -47,7 +48,7 @@ public static class ApiProblemDetails
         return services;
     }
 
-    /// <summary>Adds <c>Retry-After</c> to rate-limit rejections; the problem body itself is written by status code pages.</summary>
+    /// <summary>Adds the Retry-After header to rate-limit rejections; the problem body itself is written by status code pages.</summary>
     public static void SetRetryAfterHeader(OnRejectedContext context)
     {
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
@@ -63,11 +64,11 @@ public static class ApiProblemDetails
     private static bool IsProblemDetailsWriter(ServiceDescriptor descriptor) => descriptor.ServiceType == typeof(IProblemDetailsWriter);
 
     /// <summary>
-    /// The framework's JSON writer declines requests whose <c>Accept</c> header excludes JSON (e.g. <c>text/html</c>); status code
+    /// The framework's JSON writer declines requests whose Accept header excludes JSON (e.g. text/html); status code
     /// pages and the exception handler then fall back to plain text or an empty body. MVC's writer covers matched API controllers
     /// regardless, but not unknown routes (404/405) or failures before an endpoint is selected. Wrapping the framework writer keeps
     /// its serializer, defaults and <see cref="ProblemDetailsOptions.CustomizeProblemDetails"/>, and only widens it to every
-    /// <c>/api</c> request. Non-API endpoints (e.g. the SignalR hub) keep the framework's content negotiation.
+    /// /api request. Non-API endpoints (e.g. the SignalR hub) keep the framework's content negotiation.
     /// </summary>
     private static void AlwaysWriteJsonForApiRequests(IServiceCollection services, IReadOnlySet<ServiceDescriptor> writersBefore)
     {

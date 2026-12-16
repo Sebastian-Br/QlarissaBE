@@ -9,7 +9,7 @@ public static class AutomaticUpdateServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the update services (always, as manual updates share the lock and connectivity monitor) and, unless
-    /// <c>AutomaticSecurityUpdates:Enabled</c> is false, the hosted service. Requires <see cref="IConnectivityProbe"/>,
+    /// AutomaticSecurityUpdates:Enabled is false, the hosted service. Requires <see cref="IConnectivityProbe"/>,
     /// the scoped repositories and <see cref="Application.Interfaces.ISecurityManager"/> to be registered separately.
     /// </summary>
     public static IServiceCollection AddAutomaticSecurityUpdates(this IServiceCollection services, IConfiguration configuration)

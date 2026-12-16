@@ -13,7 +13,7 @@ namespace Qlarissa.WebAPI;
 /// </summary>
 public static class ResultProblemExtensions
 {
-    /// <summary>Separates multiple error messages in <c>detail</c>; clients may render it as a line break.</summary>
+    /// <summary>Separates multiple error messages in the "detail" field; clients may render it as a line break.</summary>
     public const string MessageSeparator = "\n";
 
     public static string JoinMessages(this ResultBase result) =>
@@ -21,7 +21,7 @@ public static class ResultProblemExtensions
 
     /// <summary>
     /// 401 when the caller is not a known user, 404 when the entity does not exist, 503 when an upstream is unreachable,
-    /// 400 with <c>code: "no_new_history"</c> when the upstream had nothing newer, 409 when the display settings quota
+    /// 400 with code "no_new_history" when the upstream had nothing newer, 409 when the display settings quota
     /// would be exceeded, and 400 for every other failure.
     /// </summary>
     public static ObjectResult ToProblem(this ControllerBase controller, ResultBase result)

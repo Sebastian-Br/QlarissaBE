@@ -20,7 +20,7 @@ public sealed class SettingsController(
     private readonly DisplaySettingsOptions _displaySettingsOptions = displaySettingsOptions.Value;
 
     /// <summary>
-    /// Gets the stored graph settings for the given data sources, e.g. <c>?dataSources=0&amp;dataSources=1</c>
+    /// Gets the stored graph settings for the given data sources, e.g. ?dataSources=0&amp;dataSources=1
     /// (values of the GraphDataSource enum). At least one value is required; unknown values are rejected, duplicates are ignored.
     /// Sources without stored settings are omitted from the result.
     /// </summary>

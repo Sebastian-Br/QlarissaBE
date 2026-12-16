@@ -1,6 +1,6 @@
 namespace Qlarissa.Domain.Securities;
 
-/// <summary>Market states as reported by yfinance (<c>marketState</c>).</summary>
+/// <summary>Market states as reported by yfinance (the "marketState" field).</summary>
 public enum MarketState
 {
     PrePre = 0,
