@@ -1,10 +1,13 @@
 using FluentResults;
+using System.Diagnostics.CodeAnalysis;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
 using Qlarissa.Application.Updates;
 using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
+using Qlarissa.Domain.Securities.MarketData;
+using Qlarissa.Domain.Settings;
 using Qlarissa.Domain.Settings.Graph;
 
 namespace Qlarissa.Application;
@@ -32,34 +35,46 @@ public sealed class SecurityManager(
     public async Task<Result<PubliclyTradedSecurityBase>> GetSecurityAsync(int id, SecurityGraphSettings? settings, CancellationToken cancellationToken)
     {
         if (settings?.AsTotalReturn == true)
-        {
-            if (!double.IsFinite(settings.TotalReturnBaseValue) || settings.TotalReturnBaseValue <= 0)
-                throw new ArgumentOutOfRangeException(nameof(settings), "TotalReturnBaseValue must be a finite number greater than 0.");
+            return await GetSecurityAsTotalReturnAsync(id, settings, cancellationToken);
 
-            var cached = await _securityRepository.GetSecurityAsTotalReturnFromCacheAsync(id, cancellationToken);
-            if (cached is null)
-                return SecurityNotFound(id);
+        return await GetSecurityWithinBoundsAsync(id, settings?.Bounds, cancellationToken);
+    }
 
-            // The cached instance is shared across users and settings: scale into new points and return a copy.
-            return cached.WithPriceHistory([], TotalReturnCalculator.Scale(cached.PriceHistoryAsTotalReturns, settings));
-        }
+    private async Task<Result<PubliclyTradedSecurityBase>> GetSecurityAsTotalReturnAsync(int id, SecurityGraphSettings settings, CancellationToken cancellationToken)
+    {
+        if (!double.IsFinite(settings.TotalReturnBaseValue) || settings.TotalReturnBaseValue <= 0)
+            throw new ArgumentOutOfRangeException(nameof(settings), "TotalReturnBaseValue must be a finite number greater than 0.");
 
+        var cached = await _securityRepository.GetSecurityAsTotalReturnFromCacheAsync(id, cancellationToken);
+        if (cached is null)
+            return SecurityNotFound(id);
+
+        // The cached instance is shared across users and settings: scale into new points and return a copy.
+        return cached.WithPriceHistory([], TotalReturnCalculator.FilterAndScale(cached.PriceHistoryAsTotalReturns, settings));
+    }
+
+    private async Task<Result<PubliclyTradedSecurityBase>> GetSecurityWithinBoundsAsync(int id, Bounds? bounds, CancellationToken cancellationToken)
+    {
         var security = await _securityRepository.GetSecurityFromCacheAsync(id, cancellationToken);
         if (security is null)
             return SecurityNotFound(id);
 
-        var bounds = settings?.Bounds;
-        if (bounds is null || (bounds.StartDate is null && bounds.EndDate is null))
+        if (!HasDateBounds(bounds))
             return security;
 
-        var history = security.PriceHistory
+        // Must return a new instance of the security, otherwise the cached security will be modified.
+        return security.WithPriceHistory(FilterPriceHistory(security.PriceHistory, bounds));
+    }
+
+    private static bool HasDateBounds([NotNullWhen(true)] Bounds? bounds)
+        => bounds is not null && (bounds.StartDate is not null || bounds.EndDate is not null);
+
+    /// <summary>Keeps the points between the start and end date (both inclusive, each optional) in their original order.</summary>
+    private static DailyPrice[] FilterPriceHistory(IEnumerable<DailyPrice> priceHistory, Bounds bounds)
+        => priceHistory
             .Where(point => (bounds.StartDate is null || point.Date >= bounds.StartDate.Value)
                 && (bounds.EndDate is null || point.Date <= bounds.EndDate.Value))
             .ToArray();
-
-        // Must return a new instance of the security, otherwise the cached security will be modified.
-        return security.WithPriceHistory(history);
-    }
 
     private static Result<PubliclyTradedSecurityBase> SecurityNotFound(int id) =>
         Result.Fail(new NotFoundError($"Security with ID '{id}' not found."));
@@ -107,13 +122,13 @@ public sealed class SecurityManager(
     {
         using var _ = await _updateLock.AcquireAsync(id, cancellationToken);
 
-        var symbolWithLastDataPointDate = await _securityRepository.GetSecuritySymbolAndPriceHistoryLastDataPointDateAsync(id);
-        if (symbolWithLastDataPointDate == null)
+        var stored = await _securityRepository.GetSecuritySymbolAndPriceHistoryLastDataPointDateAsync(id);
+        if (stored == null)
         {
             return Result.Fail($"Most recent price history entry for Security with ID '{id}' could not be found.");
         }
 
-        var lastDate = symbolWithLastDataPointDate.PriceHistoryLastDataPointDate;
+        var lastDate = stored.PriceHistoryLastDataPointDate;
         if (lastDate == default || lastDate >= DateOnly.MaxValue)
         {
             return Result.Fail($"Security with ID '{id}' has no usable last price history date ({lastDate:yyyy-MM-dd}); it can not be updated incrementally.");
@@ -124,33 +139,44 @@ public sealed class SecurityManager(
             return Result.Fail(new NetworkUnavailableError($"The external API is not reachable; security with ID '{id}' was not updated."));
         }
 
-        Domain.Securities.Base.PubliclyTradedSecurityBase? domainEntity;
-        try
-        {
-            domainEntity = await _marketDataClient.GetSecurityWithHistoryFromDateAsync(symbolWithLastDataPointDate.Symbol, lastDate.AddDays(1), cancellationToken);
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode is null)
-        {
-            _connectivity.ReportFailure();
-            return Result.Fail(new NetworkUnavailableError($"The external API could not be reached for security with ID '{id}'."));
-        }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            _connectivity.ReportFailure();
-            return Result.Fail(new NetworkUnavailableError($"The external API timed out for security with ID '{id}'."));
-        }
+        var fetchResult = await FetchIncrementalHistoryAsync(id, stored.Symbol, lastDate, cancellationToken);
+        if (fetchResult.IsFailed)
+            return fetchResult.ToResult();
 
-        if (domainEntity == null)
-        {
-            return Result.Fail($"Security with ticker symbol '{symbolWithLastDataPointDate.Symbol}' could not be fetched from the external API.");
-        }
-
-        // A split after the marker is a meaningful change even without a new final price; whether it is new is decided against the stored splits.
-        if (!domainEntity.PriceHistory.Any(p => p.Date > lastDate) && !Domain.Securities.SecurityHistoryValidator.GetSplits(domainEntity).Any(s => s.Date > lastDate))
+        var fetched = fetchResult.Value;
+        if (!HasNewHistoryAfter(fetched, lastDate))
         {
             return Result.Fail(new NoNewHistoryError($"The external API returned no price history after {lastDate:yyyy-MM-dd} for security with ID '{id}'; nothing was updated."));
         }
-        domainEntity.Id = id;
-        return await _securityRepository.UpdateSecurityAsync(domainEntity, cancellationToken, progress);
+
+        fetched.Id = id;
+        return await _securityRepository.UpdateSecurityAsync(fetched, cancellationToken, progress);
     }
+
+    /// <summary>Fetches the history after <paramref name="lastDate"/>. An unreachable provider is reported to the connectivity monitor.</summary>
+    private async Task<Result<PubliclyTradedSecurityBase>> FetchIncrementalHistoryAsync(int id, string symbol, DateOnly lastDate, CancellationToken cancellationToken)
+    {
+        var fetchResult = await _marketDataClient.GetSecurityWithHistoryFromDateAsync(symbol, lastDate.AddDays(1), cancellationToken);
+        if (fetchResult.HasError<MarketDataUnreachableError>())
+            return ReportNetworkUnavailable($"The external API could not be reached for security with ID '{id}'.");
+        if (fetchResult.HasError<MarketDataTimedOutError>())
+            return ReportNetworkUnavailable($"The external API timed out for security with ID '{id}'.");
+        if (fetchResult.IsFailed)
+            return fetchResult.ToResult<PubliclyTradedSecurityBase>();
+
+        if (fetchResult.Value is not PubliclyTradedSecurityBase fetched)
+            return Result.Fail($"Security with ticker symbol '{symbol}' could not be fetched from the external API.");
+
+        return fetched;
+    }
+
+    private Result ReportNetworkUnavailable(string message)
+    {
+        _connectivity.ReportFailure();
+        return Result.Fail(new NetworkUnavailableError(message));
+    }
+
+    // A split after the marker is a meaningful change even without a new final price; whether it is new is decided against the stored splits.
+    private static bool HasNewHistoryAfter(PubliclyTradedSecurityBase fetched, DateOnly lastDate)
+        => fetched.PriceHistory.Any(p => p.Date > lastDate) || SecurityHistoryValidator.GetSplits(fetched).Any(s => s.Date > lastDate);
 }

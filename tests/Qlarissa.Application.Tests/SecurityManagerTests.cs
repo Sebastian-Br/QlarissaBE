@@ -167,11 +167,26 @@ public class SecurityManagerTests
     {
         var (_, client, net, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
         client.Setup(c => c.GetSecurityWithHistoryFromDateAsync(It.IsAny<string>(), It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("refused"));
+            .ReturnsAsync(FluentResults.Result.Fail(new MarketDataUnreachableError("refused")));
 
         var result = await manager.UpdateSecurityAsync(1, null, CancellationToken.None);
 
         Assert.True(result.HasError<Updates.NetworkUnavailableError>());
+        Assert.Equal("The external API could not be reached for security with ID '1'.", Assert.Single(result.Errors).Message);
+        net.Verify(n => n.ReportFailure(), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateSecurityAsync_Timeout_MapsToNetworkUnavailable()
+    {
+        var (_, client, net, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
+        client.Setup(c => c.GetSecurityWithHistoryFromDateAsync(It.IsAny<string>(), It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FluentResults.Result.Fail(new MarketDataTimedOutError("timeout")));
+
+        var result = await manager.UpdateSecurityAsync(1, null, CancellationToken.None);
+
+        Assert.True(result.HasError<Updates.NetworkUnavailableError>());
+        Assert.Equal("The external API timed out for security with ID '1'.", Assert.Single(result.Errors).Message);
         net.Verify(n => n.ReportFailure(), Times.Once);
     }
 

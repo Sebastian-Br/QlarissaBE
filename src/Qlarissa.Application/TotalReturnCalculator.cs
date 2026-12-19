@@ -51,7 +51,7 @@ public static class TotalReturnCalculator
     /// Filters a full-history total-return series to the graph bounds (inclusive) and rescales it so the first included point equals
     /// the base value. Returns new points; the input is not modified.
     /// </summary>
-    public static IReadOnlyList<TotalReturnPoint> Scale(IReadOnlyList<TotalReturnPoint> points, SecurityGraphSettings settings)
+    public static IReadOnlyList<TotalReturnPoint> FilterAndScale(IReadOnlyList<TotalReturnPoint> points, SecurityGraphSettings settings)
     {
         if (!double.IsFinite(settings.TotalReturnBaseValue) || settings.TotalReturnBaseValue <= 0)
             throw new ArgumentOutOfRangeException(nameof(settings), "TotalReturnBaseValue must be a finite number greater than 0.");

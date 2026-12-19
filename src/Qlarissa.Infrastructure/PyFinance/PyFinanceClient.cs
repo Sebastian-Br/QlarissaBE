@@ -1,3 +1,4 @@
+using FluentResults;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Qlarissa.Application.Interfaces.ExternalAPI;
@@ -23,9 +24,27 @@ public class PyFinanceClient(IHttpClientFactory httpClientFactory, IOptions<PyFi
     }
 
     public Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityWithHistoryAsync(string tickerSymbol, CancellationToken cancellationToken)
-        => GetSecurityWithHistoryFromDateAsync(tickerSymbol, _options.MarketDataAPI.StartDate, cancellationToken);
+        => FetchSecurityWithHistoryAsync(tickerSymbol, _options.MarketDataAPI.StartDate, cancellationToken);
 
-    public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityWithHistoryFromDateAsync(string tickerSymbol, DateOnly date, CancellationToken cancellationToken)
+    public async Task<Result<Domain.Securities.Base.PubliclyTradedSecurityBase?>> GetSecurityWithHistoryFromDateAsync(string tickerSymbol, DateOnly date, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Result.Ok(await FetchSecurityWithHistoryAsync(tickerSymbol, date, cancellationToken));
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is null)
+        {
+            // No status code: the request never got an HTTP answer (connection failure), or the upstream outage reported below.
+            return Result.Fail(new MarketDataUnreachableError(ex.Message));
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Cancelled although the caller did not cancel: the HTTP client timed out.
+            return Result.Fail(new MarketDataTimedOutError(ex.Message));
+        }
+    }
+
+    private async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> FetchSecurityWithHistoryAsync(string tickerSymbol, DateOnly date, CancellationToken cancellationToken)
     {
         var response = await _marketDataClient.GetAsync($"security?symbol={Uri.EscapeDataString(tickerSymbol)}&startdate={date:yyyy-MM-dd}", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable && await IsUpstreamUnavailableAsync(response, cancellationToken))

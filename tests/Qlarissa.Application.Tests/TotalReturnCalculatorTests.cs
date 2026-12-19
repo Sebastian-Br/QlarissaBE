@@ -44,7 +44,7 @@ public class TotalReturnCalculatorTests
     }
 
     private static IReadOnlyList<TotalReturnPoint> CachedThenScaled(Stock stock, double baseValue, DateOnly? start, DateOnly? end)
-        => TotalReturnCalculator.Scale(TotalReturnCalculator.CalculateWithBase100(stock),
+        => TotalReturnCalculator.FilterAndScale(TotalReturnCalculator.CalculateWithBase100(stock),
             new SecurityGraphSettings { TotalReturnBaseValue = baseValue, Bounds = new Bounds { StartDate = start, EndDate = end } });
 
     [Fact]
@@ -99,7 +99,7 @@ public class TotalReturnCalculatorTests
     [InlineData(double.PositiveInfinity)]
     public void Scale_RejectsNonPositiveOrNonFiniteBase(double baseValue)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => TotalReturnCalculator.Scale([], new SecurityGraphSettings { TotalReturnBaseValue = baseValue }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TotalReturnCalculator.FilterAndScale([], new SecurityGraphSettings { TotalReturnBaseValue = baseValue }));
     }
 
     [Fact]
@@ -108,7 +108,7 @@ public class TotalReturnCalculatorTests
         var cached = TotalReturnCalculator.CalculateWithBase100(StockOf([Price(1, 50), Price(2, 55)], []));
         var before = cached.Select(p => p.Value).ToArray();
 
-        var scaled = TotalReturnCalculator.Scale(cached, new SecurityGraphSettings { TotalReturnBaseValue = 7, Bounds = new Bounds { StartDate = D(2) } });
+        var scaled = TotalReturnCalculator.FilterAndScale(cached, new SecurityGraphSettings { TotalReturnBaseValue = 7, Bounds = new Bounds { StartDate = D(2) } });
 
         Assert.Equal(before, cached.Select(p => p.Value).ToArray());
         Assert.All(scaled, point => Assert.DoesNotContain(point, cached));
@@ -139,7 +139,7 @@ public class TotalReturnCalculatorTests
                      new ETF { PriceHistory = prices, DistributionEvents = payouts }
                  })
         {
-            var actual = TotalReturnCalculator.Scale(TotalReturnCalculator.CalculateWithBase100(security),
+            var actual = TotalReturnCalculator.FilterAndScale(TotalReturnCalculator.CalculateWithBase100(security),
                 new SecurityGraphSettings { TotalReturnBaseValue = baseValue, Bounds = new Bounds { StartDate = start, EndDate = end } });
 
             Assert.Equal(expected.Select(e => e.Date), actual.Select(a => a.Date));

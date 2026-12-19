@@ -1,4 +1,5 @@
-﻿using Qlarissa.Domain.Securities;
+﻿using FluentResults;
+using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
 
 namespace Qlarissa.Application.Interfaces.ExternalAPI;
@@ -23,5 +24,13 @@ public interface IMarketDataClient
     /// <returns></returns>
     public Task<PubliclyTradedSecurityBase?> GetSecurityWithHistoryAsync(string tickerSymbol, CancellationToken cancellationToken);
 
-    public Task<PubliclyTradedSecurityBase?> GetSecurityWithHistoryFromDateAsync(string tickerSymbol, DateOnly date, CancellationToken cancellationToken);
+    /// <summary>
+    /// Gets the security with its history starting at <paramref name="date"/>, for incremental updates.
+    /// The value is null when the provider returned no security.
+    /// </summary>
+    /// <returns>
+    /// A failed result with <see cref="MarketDataUnreachableError"/> or <see cref="MarketDataTimedOutError"/> when the provider could not be
+    /// reached. Any other failure, such as an HTTP error status, is thrown as before.
+    /// </returns>
+    public Task<Result<PubliclyTradedSecurityBase?>> GetSecurityWithHistoryFromDateAsync(string tickerSymbol, DateOnly date, CancellationToken cancellationToken);
 }
