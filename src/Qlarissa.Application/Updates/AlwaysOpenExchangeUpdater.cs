@@ -54,34 +54,59 @@ public sealed class AlwaysOpenExchangeUpdater(
         // Paused while offline; resumes (once) on connectivity.
         await connectivity.WaitForConnectivityAsync(cancellationToken);
 
-        var cutoff = _time.GetUtcNow().UtcDateTime - AutomaticSecurityUpdateOptions.NonRegularLookback;
-        IReadOnlyList<ExchangeStateSummary> summaries;
-        await using (var scope = scopes.CreateScope())
-            summaries = await scope.Exchanges.GetStateSummariesAsync(cutoff, cancellationToken);
-
+        var summaries = await GetStateSummariesAsync(cancellationToken);
         foreach (var summary in summaries.OrderBy(s => s.ExchangeId))
         {
             var openness = ExchangeClassifier.Classify(summary);
             if (openness == ExchangeOpenness.NotAlwaysOpen)
-                continue;
-            if (openness == ExchangeOpenness.ProvisionallyAlwaysOpen)
-                logger.LogInformation("Exchange {Exchange} has no baseline older than the lookback window; treating it as always-open provisionally.", summary.ShortName);
-
-            var cursor = 0;
-            while (true)
             {
-                IReadOnlyList<int> ids;
-                await using (var scope = scopes.CreateScope())
-                    ids = await scope.Securities.GetSecurityIdsOfExchangeAsync(summary.ExchangeId, cursor, options.BatchSize, cancellationToken);
-                if (ids.Count == 0)
-                    break;
+                // Exchanges that close are updated through their closing transition (the outbox), not by this fallback.
+                continue;
+            }
 
-                foreach (var id in ids)
-                {
-                    await runner.UpdateAsync(id, null, cancellationToken);
-                    cursor = id;
-                }
+            await UpdateAlwaysOpenExchangeAsync(summary, openness, cancellationToken);
+        }
+    }
+
+    private async Task<IReadOnlyList<ExchangeStateSummary>> GetStateSummariesAsync(CancellationToken cancellationToken)
+    {
+        var cutoff = _time.GetUtcNow().UtcDateTime - AutomaticSecurityUpdateOptions.NonRegularLookback;
+        await using var scope = scopes.CreateScope();
+        return await scope.Exchanges.GetStateSummariesAsync(cutoff, cancellationToken);
+    }
+
+    private async Task UpdateAlwaysOpenExchangeAsync(ExchangeStateSummary summary, ExchangeOpenness openness, CancellationToken cancellationToken)
+    {
+        if (openness == ExchangeOpenness.ProvisionallyAlwaysOpen)
+            logger.LogInformation("Exchange {Exchange} has no baseline older than the lookback window; treating it as always-open provisionally.", summary.ShortName);
+
+        await UpdateSecuritiesAsync(summary.ExchangeId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Updates all securities of the exchange once, in id order. A failed update is not retried here; the next slot covers it.
+    /// No outbox progress is recorded because this fallback has no durable cursor.
+    /// </summary>
+    private async Task UpdateSecuritiesAsync(int exchangeId, CancellationToken cancellationToken)
+    {
+        var lastHandledSecurityId = 0;
+        while (true)
+        {
+            var securityIds = await GetSecurityIdsAfterAsync(exchangeId, lastHandledSecurityId, cancellationToken);
+            if (securityIds.Count == 0)
+                return;
+
+            foreach (var securityId in securityIds)
+            {
+                await runner.UpdateAsync(securityId, progress: null, cancellationToken);
+                lastHandledSecurityId = securityId;
             }
         }
+    }
+
+    private async Task<IReadOnlyList<int>> GetSecurityIdsAfterAsync(int exchangeId, int afterSecurityId, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateScope();
+        return await scope.Securities.GetSecurityIdsOfExchangeAsync(exchangeId, afterSecurityId, options.BatchSize, cancellationToken);
     }
 }

@@ -21,45 +21,62 @@ public sealed class ExchangeTransitionOutboxProcessor(
     /// <summary>Processes records until none is pending. Returns the number of completed records.</summary>
     public async Task<int> ProcessPendingAsync(CancellationToken cancellationToken)
     {
-        var completed = 0;
+        var completedCount = 0;
+        while (await GetOldestPendingAsync(cancellationToken) is PendingExchangeTransition pending)
+        {
+            await UpdateSecuritiesOfExchangeAsync(pending, cancellationToken);
+            await CompleteAsync(pending, cancellationToken);
+            completedCount++;
+        }
+        return completedCount;
+    }
+
+    private async Task<PendingExchangeTransition?> GetOldestPendingAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateScope();
+        return await scope.Outbox.GetOldestPendingAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Updates the exchange's securities in id order, starting after the record's durable cursor. Security ids are read in batches;
+    /// the next batch starts after the last security that was handled.
+    /// </summary>
+    private async Task UpdateSecuritiesOfExchangeAsync(PendingExchangeTransition pending, CancellationToken cancellationToken)
+    {
+        var progress = new OutboxProgress(pending.Id);
+        var lastHandledSecurityId = pending.LastProcessedSecurityId;
         while (true)
         {
-            PendingExchangeTransition? pending;
-            await using (var scope = scopes.CreateScope())
-                pending = await scope.Outbox.GetOldestPendingAsync(cancellationToken);
-            if (pending is null)
-                return completed;
+            var securityIds = await GetSecurityIdsAfterAsync(pending.ExchangeId, lastHandledSecurityId, cancellationToken);
+            if (securityIds.Count == 0)
+                return;
 
-            await ProcessAsync(pending, cancellationToken);
-            completed++;
+            foreach (var securityId in securityIds)
+            {
+                var outcome = await UpdateUntilSettledAsync(securityId, progress, pending, cancellationToken);
+                if (outcome == SecurityUpdateOutcome.NoNewHistory)
+                    await RecordNoOpProgressAsync(pending, securityId, cancellationToken);
+                lastHandledSecurityId = securityId;
+            }
         }
     }
 
-    private async Task ProcessAsync(PendingExchangeTransition pending, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<int>> GetSecurityIdsAfterAsync(int exchangeId, int afterSecurityId, CancellationToken cancellationToken)
     {
-        var cursor = pending.LastProcessedSecurityId;
-        var progress = new OutboxProgress(pending.Id);
-        while (true)
-        {
-            IReadOnlyList<int> ids;
-            await using (var scope = scopes.CreateScope())
-                ids = await scope.Securities.GetSecurityIdsOfExchangeAsync(pending.ExchangeId, cursor, options.BatchSize, cancellationToken);
-            if (ids.Count == 0)
-                break;
+        await using var scope = scopes.CreateScope();
+        return await scope.Securities.GetSecurityIdsOfExchangeAsync(exchangeId, afterSecurityId, options.BatchSize, cancellationToken);
+    }
 
-            foreach (var id in ids)
-            {
-                var outcome = await UpdateUntilSettledAsync(id, progress, pending, cancellationToken);
-                if (outcome == SecurityUpdateOutcome.NoNewHistory)
-                {
-                    // Intentional terminal no-op (nothing was written), so the cursor is persisted separately.
-                    await using var scope = scopes.CreateScope();
-                    await scope.Outbox.AdvanceAsync(pending.Id, id, cancellationToken);
-                }
-                cursor = id;
-            }
-        }
+    // A successful update commits the cursor in its own transaction. A security without new history writes nothing,
+    // so its cursor has to be persisted separately.
+    private async Task RecordNoOpProgressAsync(PendingExchangeTransition pending, int securityId, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateScope();
+        await scope.Outbox.AdvanceAsync(pending.Id, securityId, cancellationToken);
+    }
 
+    private async Task CompleteAsync(PendingExchangeTransition pending, CancellationToken cancellationToken)
+    {
         await using (var scope = scopes.CreateScope())
             await scope.Outbox.CompleteAsync(pending.Id, cancellationToken);
         logger.LogInformation("Finished updating the securities of exchange {Exchange} after its market closed.", pending.ExchangeShortName);
@@ -67,18 +84,21 @@ public sealed class ExchangeTransitionOutboxProcessor(
 
     // A failed update keeps the record pending at its durable cursor: the same security is retried with bounded backoff (never a busy loop)
     // until it succeeds, so no security is skipped or its event completed early. Only cancellation (host shutdown) leaves the loop otherwise.
-    private async Task<SecurityUpdateOutcome> UpdateUntilSettledAsync(int id, OutboxProgress progress, PendingExchangeTransition pending, CancellationToken cancellationToken)
+    private async Task<SecurityUpdateOutcome> UpdateUntilSettledAsync(int securityId, OutboxProgress progress, PendingExchangeTransition pending, CancellationToken cancellationToken)
     {
-        var delay = options.RetryInitialDelay;
+        var retryDelay = options.RetryInitialDelay;
         while (true)
         {
-            var outcome = await runner.UpdateAsync(id, progress, cancellationToken);
+            var outcome = await runner.UpdateAsync(securityId, progress, cancellationToken);
             if (outcome != SecurityUpdateOutcome.Failed)
                 return outcome;
 
-            logger.LogError("Updating security {SecurityId} of exchange {Exchange} failed; the event stays pending and is retried in {Delay}.", id, pending.ExchangeShortName, delay);
-            await Task.Delay(delay, _time, cancellationToken);
-            delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, options.RetryMaxDelay.Ticks));
+            logger.LogError("Updating security {SecurityId} of exchange {Exchange} failed; the event stays pending and is retried in {Delay}.", securityId, pending.ExchangeShortName, retryDelay);
+            await Task.Delay(retryDelay, _time, cancellationToken);
+            retryDelay = DoubleUpToMax(retryDelay);
         }
     }
+
+    private TimeSpan DoubleUpToMax(TimeSpan retryDelay)
+        => TimeSpan.FromTicks(Math.Min(retryDelay.Ticks * 2, options.RetryMaxDelay.Ticks));
 }

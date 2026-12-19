@@ -314,6 +314,38 @@ public class AutomaticUpdateOrchestrationTests
     }
 
     [Fact]
+    public async Task Updater_UpdatesExchangesInIdOrder_AndTheirSecuritiesSequentiallyInBatches()
+    {
+        var (scopes, net, runner, time) = Create();
+        var updater = new AlwaysOpenExchangeUpdater(scopes, runner, net.Object, Options, NullLogger<AlwaysOpenExchangeUpdater>.Instance, time);
+        scopes.Exchanges.Setup(e => e.GetStateSummariesAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ExchangeStateSummary>
+            {
+                new(3, "LATER", MarketState.Regular, false, MarketState.Regular),
+                new(1, "CLOSEDX", MarketState.Closed, false, MarketState.Closed),
+                new(2, "EARLIER", MarketState.Regular, false, MarketState.Regular),
+            });
+        SetupIds(scopes, 2, 20, 21, 22);
+        SetupIds(scopes, 3, 5, 30);
+        var updated = new List<int>();
+        scopes.Manager.Setup(m => m.UpdateSecurityAsync(It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int securityId, OutboxProgress? _, CancellationToken _) =>
+            {
+                updated.Add(securityId);
+                return securityId == 21 ? Result.Fail("write failed") : Result.Ok();
+            });
+
+        await updater.EvaluateAsync(default);
+
+        // A failed security is not retried by the interval fallback; the next slot covers it.
+        Assert.Equal([20, 21, 22, 5, 30], updated);
+        scopes.Securities.Verify(r => r.GetSecurityIdsOfExchangeAsync(2, 0, 2, It.IsAny<CancellationToken>()), Times.Once);
+        scopes.Securities.Verify(r => r.GetSecurityIdsOfExchangeAsync(2, 21, 2, It.IsAny<CancellationToken>()), Times.Once);
+        scopes.Securities.Verify(r => r.GetSecurityIdsOfExchangeAsync(2, 22, 2, It.IsAny<CancellationToken>()), Times.Once);
+        scopes.Securities.Verify(r => r.GetSecurityIdsOfExchangeAsync(1, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task Scheduler_RunsImmediately_ThenAtNextUtcSlot_SkippingMissedSlots_AndSurvivesFailures()
     {
         var (scopes, net, runner, time) = Create(); // 10:00:00 UTC
