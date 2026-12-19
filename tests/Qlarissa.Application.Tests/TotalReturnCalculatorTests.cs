@@ -48,6 +48,19 @@ public class TotalReturnCalculatorTests
             new SecurityGraphSettings { TotalReturnBaseValue = baseValue, Bounds = new Bounds { StartDate = start, EndDate = end } });
 
     [Fact]
+    public void FirstPoint_IsExactlyTheBaseValue_NotARecomputedValue()
+    {
+        // 100 / 0.3 * 0.3 is 100.00000000000001, so the first point must be set to the base value rather than computed from units.
+        var series = TotalReturnCalculator.CalculateWithBase100(StockOf([Price(1, 0.3), Price(2, 0.3)], []));
+        Assert.Equal(TotalReturnCalculator.CachedBaseValue, series[0].Value);
+        Assert.Equal(100.0 / 0.3 * 0.3, series[1].Value);
+
+        var scaled = TotalReturnCalculator.FilterAndScale(series, new SecurityGraphSettings { TotalReturnBaseValue = 0.7 });
+        Assert.Equal(0.7, scaled[0].Value);
+        Assert.Equal(0.7 * (series[1].Value / series[0].Value), scaled[1].Value);
+    }
+
+    [Fact]
     public void CalculateWithBase100_ReinvestsPayoutOnPayoutDate()
     {
         var result = TotalReturnCalculator.CalculateWithBase100(StockOf([Price(1, 50), Price(2, 50), Price(3, 55)], [Payout(2, 2)]));

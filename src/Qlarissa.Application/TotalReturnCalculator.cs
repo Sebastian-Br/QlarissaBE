@@ -15,6 +15,7 @@ namespace Qlarissa.Application;
 /// </summary>
 public static class TotalReturnCalculator
 {
+    // Securities in Cache are stored with a base value of 100
     public const double CachedBaseValue = 100.0;
 
     /// <summary>
@@ -28,20 +29,30 @@ public static class TotalReturnCalculator
         if (prices.Count == 0)
             return [];
 
-        var pendingPayouts = GetPayouts(security).Where(payout => payout.PayoutDate > prices[0].Date).ToArray();
-        var units = CachedBaseValue / prices[0].Average;
-        var nextPayout = 0;
-        var result = new List<TotalReturnPoint>(prices.Count);
-        foreach (var price in prices)
+        var firstPrice = prices[0];
+        // Payouts on or before the first price date happened before the series starts.
+        var payoutsToReinvest = GetPayouts(security).Where(payout => payout.PayoutDate > firstPrice.Date).ToArray();
+        var units = CachedBaseValue / firstPrice.Average;
+        var nextPayoutIndex = 0;
+
+        // The first point is the base value by definition (computing units * Average could be off by rounding).
+        var result = new List<TotalReturnPoint>(prices.Count) { CreatePoint(firstPrice, CachedBaseValue) };
+        for (var priceIndex = 1; priceIndex < prices.Count; priceIndex++)
         {
+            var price = prices[priceIndex];
+
+            // All payouts up to this price date, including those between two price dates, are reinvested at this price.
             var payoutPerUnit = 0.0;
-            while (nextPayout < pendingPayouts.Length && pendingPayouts[nextPayout].PayoutDate <= price.Date)
-                payoutPerUnit += pendingPayouts[nextPayout++].PayoutAmount;
+            while (nextPayoutIndex < payoutsToReinvest.Length && payoutsToReinvest[nextPayoutIndex].PayoutDate <= price.Date)
+            {
+                payoutPerUnit += payoutsToReinvest[nextPayoutIndex].PayoutAmount;
+                nextPayoutIndex++;
+            }
 
             if (payoutPerUnit > 0)
                 units += units * payoutPerUnit / price.Average;
 
-            result.Add(new TotalReturnPoint { Date = price.Date, Value = result.Count == 0 ? CachedBaseValue : units * price.Average, Average = price.Average });
+            result.Add(CreatePoint(price, units * price.Average));
         }
 
         return result;
@@ -49,33 +60,38 @@ public static class TotalReturnCalculator
 
     /// <summary>
     /// Filters a full-history total-return series to the graph bounds (inclusive) and rescales it so the first included point equals
-    /// the base value. Returns new points; the input is not modified.
+    /// the base value. Returns new points; the input is not modified to avoid mutating cached objects.
     /// </summary>
     public static IReadOnlyList<TotalReturnPoint> FilterAndScale(IReadOnlyList<TotalReturnPoint> points, SecurityGraphSettings settings)
     {
-        if (!double.IsFinite(settings.TotalReturnBaseValue) || settings.TotalReturnBaseValue <= 0)
+        var baseValue = settings.TotalReturnBaseValue;
+        if (!double.IsFinite(baseValue) || baseValue <= 0)
             throw new ArgumentOutOfRangeException(nameof(settings), "TotalReturnBaseValue must be a finite number greater than 0.");
 
-        var start = settings.Bounds?.StartDate;
-        var end = settings.Bounds?.EndDate;
-        var included = points.Where(point => (start is null || point.Date >= start.Value) && (end is null || point.Date <= end.Value)).ToArray();
+        var included = FilterToBounds(points, settings.Bounds);
         if (included.Length == 0)
             return [];
 
-        var first = included[0].Value;
-        var result = new List<TotalReturnPoint>(included.Length);
-        foreach (var point in included)
-        {
-            result.Add(new TotalReturnPoint
-            {
-                Date = point.Date,
-                Value = result.Count == 0 ? settings.TotalReturnBaseValue : settings.TotalReturnBaseValue * (point.Value / first),
-                Average = point.Average
-            });
-        }
+        var firstIncluded = included[0];
+        var result = new List<TotalReturnPoint>(included.Length) { CopyWithValue(firstIncluded, baseValue) };
+        foreach (var point in included.Skip(1))
+            result.Add(CopyWithValue(point, baseValue * (point.Value / firstIncluded.Value)));
 
         return result;
     }
+
+    private static TotalReturnPoint[] FilterToBounds(IReadOnlyList<TotalReturnPoint> points, Bounds? bounds)
+    {
+        var start = bounds?.StartDate;
+        var end = bounds?.EndDate;
+        return points.Where(point => (start is null || point.Date >= start.Value) && (end is null || point.Date <= end.Value)).ToArray();
+    }
+
+    private static TotalReturnPoint CreatePoint(DailyPrice price, double value)
+        => new() { Date = price.Date, Value = value, Average = price.Average };
+
+    private static TotalReturnPoint CopyWithValue(TotalReturnPoint point, double value)
+        => new() { Date = point.Date, Value = value, Average = point.Average };
 
     public static IEnumerable<DividendPayout> GetPayouts(Domain.Securities.Base.PubliclyTradedSecurityBase security) => security switch
     {
