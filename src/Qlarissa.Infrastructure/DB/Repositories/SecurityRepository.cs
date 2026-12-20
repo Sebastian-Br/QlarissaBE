@@ -59,23 +59,10 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
 
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityAsync(int id, CancellationToken cancellationToken)
     {
-        var result = await _context.Set<PubliclyTradedSecurityBase>()
-            .AsNoTracking()
-            .Include(s => s.PriceHistory.OrderBy(p => p.Date))
-            .Include(s => s.DividendPayouts.OrderBy(p => p.PayoutDate))
-            .Include(s => s.Splits.OrderBy(p => p.Date))
-            .Include(s => s.Currency)
-            .Include(s => s.Exchange)
-            .AsSplitQuery()
-            .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
-
-        if (result == null)
-        {
-            return null;
-        }
+        var dbEntity = await LoadSecurityWithHistoriesAsync(id, cancellationToken);
 
         // No validation required here - securities are validated on Add / Update.
-        return result.ToDomainEntity();
+        return dbEntity?.ToDomainEntity();
     }
 
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityAsTotalReturnFromCacheAsync(int id, CancellationToken cancellationToken)
@@ -90,7 +77,26 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
 
     private async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityAsTotalReturnAsync(int id, CancellationToken cancellationToken)
     {
-        var result = await _context.Set<PubliclyTradedSecurityBase>()
+        var dbEntity = await LoadSecurityWithHistoriesAsync(id, cancellationToken);
+        if (dbEntity == null)
+        {
+            return null;
+        }
+
+        // No validation required here - securities are validated on Add / Update.
+        var domainEntity = dbEntity.ToDomainEntity();
+        domainEntity.PriceHistoryAsTotalReturns = Application.TotalReturnCalculator.CalculateWithBase100(domainEntity);
+        // Only the total-return series is served from this cache entry.
+        domainEntity.PriceHistory = [];
+        return domainEntity;
+    }
+
+    /// <summary>
+    /// Read-only load of a security with its histories (each ordered by date), currency and exchange.
+    /// Split queries avoid multiplying the history rows in a single joined result.
+    /// </summary>
+    private Task<PubliclyTradedSecurityBase?> LoadSecurityWithHistoriesAsync(int id, CancellationToken cancellationToken)
+        => _context.Set<PubliclyTradedSecurityBase>()
             .AsNoTracking()
             .Include(s => s.PriceHistory.OrderBy(p => p.Date))
             .Include(s => s.DividendPayouts.OrderBy(p => p.PayoutDate))
@@ -99,18 +105,6 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
             .Include(s => s.Exchange)
             .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
-
-        if (result == null)
-        {
-            return null;
-        }
-
-        // No validation required here - securities are validated on Add / Update.
-        var domainEntity = result.ToDomainEntity();
-        domainEntity.PriceHistoryAsTotalReturns = Application.TotalReturnCalculator.CalculateWithBase100(domainEntity);
-        domainEntity.PriceHistory = [];
-        return domainEntity;
-    }
 
     public async Task<Domain.Securities.Base.PubliclyTradedSecurityBase?> GetSecurityBasicAsync(int id, CancellationToken cancellationToken)
     {
@@ -167,14 +161,7 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
         if (invalid.Count > 0)
             return Result.Fail(invalid.Select(error => $"Security with ID {security.Id} was not updated: {error}"));
 
-        var dbEntity = await _context.Set<PubliclyTradedSecurityBase>()
-            .Include(s => s.PriceHistory)
-            .Include(s => s.DividendPayouts)
-            .Include(s => s.Splits)
-            // The Currency will always remain the same - no need to include it.
-            .AsSplitQuery()
-            .FirstOrDefaultAsync(s => s.Id == security.Id, cancellationToken);
-
+        var dbEntity = await LoadSecurityForUpdateAsync(security.Id, cancellationToken);
         if (dbEntity == null)
         {
             return Result.Fail($"Security with ID {security.Id} not found.");
@@ -196,26 +183,54 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
 
             if (progress is not null)
             {
-                // Same SaveChanges as the security update: success and durable progress commit together.
-                var entry = await _context.ExchangeTransitionOutbox.FirstOrDefaultAsync(e => e.Id == progress.OutboxId, cancellationToken);
-                if (entry is not null && entry.LastProcessedSecurityId < security.Id)
-                    entry.LastProcessedSecurityId = security.Id;
+                await AdvanceOutboxCursorAsync(progress, security.Id, cancellationToken);
             }
+
+            // The only save: the security update and the outbox cursor are committed together, or not at all.
             await _context.SaveChangesAsync(cancellationToken);
-            // Removes all security cache entries (full, basic), as well as cached watchedlists that watch this security.
+            // Removes all security cache entries (full, total return, basic), as well as cached watchlists that watch this security.
             await cache.RemoveByTagAsync(Tag.Security(security.Id), token: cancellationToken);
             return Result.Ok();
         }
         catch (InvalidOperationException ex)
         {
-            _context.ChangeTracker.Clear();
+            DiscardRejectedUpdate();
             _logger.LogError(ex, "Security with ID {SecurityId} was not updated: inconsistent incoming data", security.Id);
             return Result.Fail($"Security with ID {security.Id} was not updated: {ex.Message}");
-        }        catch (DbUpdateException ex)
+        }
+        catch (DbUpdateException ex)
         {
+            DiscardRejectedUpdate();
             _logger.LogError(ex, "Error updating security with ID {SecurityId}", security.Id);
             return Result.Fail($"Error updating security with ID {security.Id}.");
         }
+    }
+
+    /// <summary>
+    /// Detaches everything a failed update loaded or staged (the merged histories and the outbox cursor), so no part of it can be
+    /// persisted by a later SaveChanges on the same context. Today every update runs in its own context (one per HTTP request and one
+    /// per automatic update attempt) and nothing is saved after a failure; this keeps a failed update harmless even if that changes.
+    /// </summary>
+    private void DiscardRejectedUpdate() => _context.ChangeTracker.Clear();
+
+    /// <summary>Tracked load of the security with the histories the update merges into. The currency never changes, so it is not loaded.</summary>
+    private Task<PubliclyTradedSecurityBase?> LoadSecurityForUpdateAsync(int id, CancellationToken cancellationToken)
+        => _context.Set<PubliclyTradedSecurityBase>()
+            .Include(s => s.PriceHistory)
+            .Include(s => s.DividendPayouts)
+            .Include(s => s.Splits)
+            .AsSplitQuery()
+            .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+
+    /// <summary>
+    /// Stages the outbox cursor move to this security; it is saved by the caller's SaveChanges together with the security update.
+    /// The cursor only moves forward, and a record that no longer exists is ignored.
+    /// </summary>
+    private async Task AdvanceOutboxCursorAsync(Application.Updates.OutboxProgress progress, int securityId, CancellationToken cancellationToken)
+    {
+        var entry = await _context.ExchangeTransitionOutbox.FirstOrDefaultAsync(e => e.Id == progress.OutboxId, cancellationToken);
+        if (entry is not null && entry.LastProcessedSecurityId < securityId)
+            entry.LastProcessedSecurityId = securityId;
     }
 
     public async Task<IReadOnlyList<int>> GetSecurityIdsOfExchangeAsync(int exchangeId, int afterSecurityId, int take, CancellationToken cancellationToken)

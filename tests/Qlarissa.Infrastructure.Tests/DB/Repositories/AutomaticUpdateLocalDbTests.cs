@@ -296,6 +296,40 @@ public sealed class AutomaticUpdateLocalDbTests : IAsyncLifetime
         Assert.Equal(0, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
         Assert.NotEqual(id, otherId);
     }
+
+    [Fact]
+    public async Task UpdateSecurity_EveryFailurePath_LeavesNothingStagedForALaterSave()
+    {
+        if (!_available) return;
+        var (id, _, outboxId) = await SeedSecuritiesWithOutboxAsync();
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [], [], [Split(5, 2)]), default)).IsSuccess);
+
+        // Database failure: taking over another security's unique symbol makes SaveChanges fail after the cursor change was staged.
+        var takeOverSymbol = DomainStock("BBB", 1, 3);
+        takeOverSymbol.Id = id;
+        await using (var ctx = NewContext())
+        {
+            takeOverSymbol.Currency.Id = await ctx.Set<Infrastructure.DB.Entities.Currency>().Select(c => c.Id).FirstAsync();
+            Assert.True((await NewSecurityRepository(ctx).UpdateSecurityAsync(takeOverSymbol, default, new Application.Updates.OutboxProgress(outboxId))).IsFailed);
+
+            Assert.Empty(ctx.ChangeTracker.Entries());
+            Assert.Equal(0, await ctx.SaveChangesAsync());
+        }
+
+        // Inconsistent incoming data: a conflicting ratio for an already recorded split.
+        await using (var ctx = NewContext())
+        {
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [6], [9.0], [Split(5, 3)]), default)).IsFailed);
+
+            Assert.Empty(ctx.ChangeTracker.Entries());
+            Assert.Equal(0, await ctx.SaveChangesAsync());
+        }
+
+        await using var read = NewContext();
+        Assert.Equal("AAA", (await read.Set<Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase>().SingleAsync(s => s.Id == id)).Symbol);
+        Assert.Equal(0, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
+    }
     private static Qlarissa.Domain.Securities.MarketData.Split Split(int day, double ratio) => new() { Date = new DateOnly(2026, 1, day), SplitRatio = ratio };
 
     private static Qlarissa.Domain.Securities.MarketData.DividendPayout Payout(int day, double amount) => new() { PayoutDate = new DateOnly(2026, 1, day), PayoutAmount = amount };
@@ -542,6 +576,81 @@ public sealed class AutomaticUpdateLocalDbTests : IAsyncLifetime
         Assert.Empty(splits);
         await using var read = NewContext();
         Assert.Equal(0, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
+    }
+
+    [Fact]
+    public async Task UpdateSecurity_NeverMovesTheCursorBackwards_AndToleratesAMissingRecord()
+    {
+        if (!_available) return;
+        var (id, otherId, outboxId) = await SeedSecuritiesWithOutboxAsync();
+        Assert.True(otherId > id);
+        await using (var ctx = NewContext())
+        {
+            (await ctx.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId = otherId;
+            await ctx.SaveChangesAsync();
+        }
+
+        await using (var ctx = NewContext())
+        {
+            var update = DomainStock("AAA", await ctx.Set<Infrastructure.DB.Entities.Currency>().Select(c => c.Id).FirstAsync(), 3);
+            update.Id = id;
+            Assert.True((await NewSecurityRepository(ctx).UpdateSecurityAsync(update, default, new Application.Updates.OutboxProgress(outboxId))).IsSuccess);
+        }
+        await using (var ctx = NewContext())
+        {
+            var update = DomainStock("AAA", await ctx.Set<Infrastructure.DB.Entities.Currency>().Select(c => c.Id).FirstAsync(), 4);
+            update.Id = id;
+            Assert.True((await NewSecurityRepository(ctx).UpdateSecurityAsync(update, default, new Application.Updates.OutboxProgress(outboxId + 1000))).IsSuccess);
+        }
+
+        await using var read = NewContext();
+        Assert.Equal(otherId, (await read.ExchangeTransitionOutbox.SingleAsync(o => o.Id == outboxId)).LastProcessedSecurityId);
+        Assert.Equal(new DateOnly(2026, 1, 4), (await read.Set<Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase>().SingleAsync(s => s.Id == id)).PriceHistoryLastDataPointDate);
+    }
+
+    [Fact]
+    public async Task Reads_OrderHistoriesByDate_TotalReturnReadDropsPrices_AndBothCachesRefreshAfterAnUpdate()
+    {
+        if (!_available) return;
+        var id = await SeedSplitSecurityAsync();
+        // Rows with earlier dates but higher ids: the reads must order by date, not by insertion.
+        await using (var ctx = NewContext())
+        {
+            ctx.DailyPrices.Add(new() { SecurityId = id, Date = new DateOnly(2025, 12, 31), Average = 10, Close = 10 });
+            ctx.Set<Infrastructure.DB.Entities.MarketData.DividendPayout>().Add(new() { SecurityId = id, PayoutDate = new DateOnly(2026, 1, 1), PayoutAmount = 1 });
+            ctx.Set<Infrastructure.DB.Entities.MarketData.Split>().AddRange(
+                new Infrastructure.DB.Entities.MarketData.Split { SecurityId = id, Date = new DateOnly(2025, 12, 20), SplitRatio = 2 },
+                new Infrastructure.DB.Entities.MarketData.Split { SecurityId = id, Date = new DateOnly(2025, 12, 10), SplitRatio = 3 });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using (var ctx = NewContext())
+        {
+            var repository = NewCachedRepository(ctx);
+            var full = Assert.IsType<Qlarissa.Domain.Securities.Stock>(await repository.GetSecurityFromCacheAsync(id, default));
+            Assert.Equal([new DateOnly(2025, 12, 31), new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 2)], full.PriceHistory.Select(p => p.Date));
+            Assert.Equal([new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 2)], full.DividendPayouts.Select(p => p.PayoutDate));
+            Assert.Equal([new DateOnly(2025, 12, 10), new DateOnly(2025, 12, 20)], full.Splits.Select(s => s.Date));
+            Assert.Equal("NMS", full.Exchange.ShortName);
+            Assert.False(string.IsNullOrEmpty(full.Currency.Symbol));
+
+            var totalReturn = await repository.GetSecurityAsTotalReturnFromCacheAsync(id, default);
+            Assert.Empty(totalReturn!.PriceHistory);
+            Assert.Equal(
+                Application.TotalReturnCalculator.CalculateWithBase100(full).Select(p => (p.Date, p.Value)),
+                totalReturn.PriceHistoryAsTotalReturns.Select(p => (p.Date, p.Value)));
+            Assert.Equal("NMS", totalReturn.Exchange.ShortName);
+        }
+
+        await using (var ctx = NewContext())
+            Assert.True((await NewCachedRepository(ctx).UpdateSecurityAsync(SplitUpdate(id, false, [5], [13.0], []), default)).IsSuccess);
+
+        await using (var ctx = NewContext())
+        {
+            var repository = NewCachedRepository(ctx);
+            Assert.Equal(new DateOnly(2026, 1, 5), (await repository.GetSecurityFromCacheAsync(id, default))!.PriceHistory[^1].Date);
+            Assert.Equal(new DateOnly(2026, 1, 5), (await repository.GetSecurityAsTotalReturnFromCacheAsync(id, default))!.PriceHistoryAsTotalReturns[^1].Date);
+        }
     }
 
     [Theory]
