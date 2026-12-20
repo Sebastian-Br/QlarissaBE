@@ -139,6 +139,28 @@ public class PyFinanceClientTests
         Assert.Equal((new DateOnly(2025, 1, 2), 2.0), (split.Date, split.SplitRatio));
     }
 
+    [Theory]
+    [InlineData("PREPRE")]
+    [InlineData("PRE")]
+    [InlineData("POST")]
+    [InlineData("POSTPOST")]
+    [InlineData("CLOSED")]
+    [InlineData("")]
+    [InlineData("regular")]
+    public async Task GetSecurityWithHistory_OnlyExactRegularMarksTheLastRowAsUnfinished(string marketState)
+    {
+        string Row(string date, double splits) =>
+            $$"""{ "Date": "{{date}}", "High": 1, "Low": 1, "Open": 1, "Close": 1, "Dividends": 0.5, "Stock Splits": {{splits.ToString(System.Globalization.CultureInfo.InvariantCulture)}} }""";
+        var client = CreateClient(Response(marketState, Row("2025-01-01", 0), Row("2025-01-02", 2)), new RecordingLogger());
+
+        var stock = Assert.IsType<Qlarissa.Domain.Securities.Stock>(await FetchAsync(client));
+
+        Assert.Equal([new DateOnly(2025, 1, 1), new DateOnly(2025, 1, 2)], stock.PriceHistory.Select(p => p.Date));
+        Assert.Equal(2, stock.DividendPayouts.Count);
+        var split = Assert.Single(stock.Splits);
+        Assert.Equal((new DateOnly(2025, 1, 2), 2.0), (split.Date, split.SplitRatio));
+    }
+
     [Fact]
     public async Task GetSecurityWithHistory_OpenMarketWithEmptyHistorySucceeds()
     {

@@ -61,31 +61,46 @@ public class PyFinanceClient(IHttpClientFactory httpClientFactory, IOptions<PyFi
             return null;
         }
 
-        if (resultDto.Info.MarketState == "REGULAR" && resultDto.History.Count > 0)
-        {
-            // The unfinished row's price and payout are not final, but a split on it is already a fact.
-            resultDto.DroppedSplitRows.Add(resultDto.History[^1]);
-            resultDto.History.RemoveAt(resultDto.History.Count - 1);
-        }
-
-        // Non-finite split values are deliberately not filtered here: they must reach the domain validation and fail the request.
-        resultDto.History.RemoveAll(price =>
-        {
-            if (double.IsFinite(price.High) && double.IsFinite(price.Low) && double.IsFinite(price.Open)
-                && double.IsFinite(price.Close) && double.IsFinite(price.Dividends))
-            {
-                return false;
-            }
-
-            // The price and payout of the row are unusable, but a split on it is still an event and must not be lost or hidden.
-            if (price.StockSplits != 0)
-                resultDto.DroppedSplitRows.Add(price);
-
-            logger.LogWarning("Discarding non-finite history entry for {TickerSymbol} on {Date}", tickerSymbol, price.Date);
-            return true;
-        });
+        // Order matters: an unfinished last row is dropped silently, before rows with non-finite values are removed (with a warning).
+        if (resultDto.Info.MarketState == RegularMarketState)
+            DropUnfinishedLastRow(resultDto);
+        RemoveRowsWithNonFinitePriceOrPayout(resultDto, tickerSymbol);
 
         return resultDto.ToDomainEntity();
+    }
+
+    /// <summary>The provider's market state while the market is open; only then is the last history row still changing.</summary>
+    private const string RegularMarketState = "REGULAR";
+
+    /// <summary>
+    /// Removes today's unfinished row: its price and payout are not final yet. A split on it is already a fact, so the row is kept as a
+    /// split source.
+    /// </summary>
+    private static void DropUnfinishedLastRow(Security security)
+    {
+        if (security.History.Count == 0)
+            return;
+
+        security.DroppedSplitRows.Add(security.History[^1]);
+        security.History.RemoveAt(security.History.Count - 1);
+    }
+
+    /// <summary>
+    /// Removes rows whose price or payout is not a finite number, with a warning per row. A split on such a row is still an event and
+    /// is kept. The split value itself is deliberately not checked here: an invalid ratio must reach the domain validation and fail
+    /// the request.
+    /// </summary>
+    private void RemoveRowsWithNonFinitePriceOrPayout(Security security, string tickerSymbol)
+    {
+        foreach (var row in security.History.Where(row => !row.HasFinitePriceAndPayout()))
+        {
+            if (row.StockSplits != 0)
+                security.DroppedSplitRows.Add(row);
+
+            logger.LogWarning("Discarding non-finite history entry for {TickerSymbol} on {Date}", tickerSymbol, row.Date);
+        }
+
+        security.History.RemoveAll(row => !row.HasFinitePriceAndPayout());
     }
 
     private static async Task<bool> IsUpstreamUnavailableAsync(HttpResponseMessage response, CancellationToken cancellationToken)

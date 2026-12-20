@@ -48,11 +48,9 @@ public class SecurityInformation
     public string FullExchangeName { get; init; } = string.Empty;
 
     /// <summary>
-    /// Filled for all quote types.
-    /// REGULAR = Market is open. Daily Prices are still changing and must not be persisted.
-    /// PREPRE or PRE = Market is not open yet. Last history entry can be persisted.
-    /// POST = Market is closed. Last history entry can be persisted.
-    /// i.e. anything except REGULAR means the last history entry can be persisted.
+    /// Filled for all quote types. The provider's market state: REGULAR, PREPRE, PRE, POST, POSTPOST or CLOSED.
+    /// Only REGULAR means the market is open right now, so the last history row is today's unfinished row: its price and payout
+    /// are still changing and must not be stored. Every other value means the last row is final and can be stored.
     /// </summary>
     public string MarketState { get; init; } = string.Empty;
 

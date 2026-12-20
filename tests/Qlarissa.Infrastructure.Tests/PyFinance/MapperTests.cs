@@ -41,6 +41,48 @@ public class MapperTests
         Assert.Throws<NotSupportedException>(extApiModel.ToDomainEntity);
     }
 
+    private static Security UnorderedHistoryWithPayouts(string quoteType)
+    {
+        DailyPrice Row(int day, double dividends, double splits) => new() { Date = new DateOnly(2025, 1, day), Open = day, Close = day, High = day, Low = day, Dividends = dividends, StockSplits = splits };
+        var security = new Security
+        {
+            Info = new() { QuoteType = quoteType, Symbol = "S" },
+            // Out of date order; only positive dividends are payouts; zero splits are no events.
+            History = [Row(4, 0.4, 0), Row(1, 0, 2), Row(3, -1, 0), Row(2, 0.2, 0)]
+        };
+        // A split of a row the client dropped from the history counts as an event; its dividend is not a payout.
+        security.DroppedSplitRows.Add(Row(5, 9, 3));
+        return security;
+    }
+
+    [Fact]
+    public void Security_ToDomainEntity_StockAndEtfMapPayoutsTheSameWay_SortedAndOnlyPositive()
+    {
+        var stock = Assert.IsType<Domain.Securities.Stock>(UnorderedHistoryWithPayouts(QuoteType.Stock).ToDomainEntity());
+        var etf = Assert.IsType<Domain.Securities.ETF>(UnorderedHistoryWithPayouts(QuoteType.ETF).ToDomainEntity());
+
+        (DateOnly, double)[] expectedPayouts = [(new DateOnly(2025, 1, 2), 0.2), (new DateOnly(2025, 1, 4), 0.4)];
+        (DateOnly, double)[] expectedSplits = [(new DateOnly(2025, 1, 1), 2), (new DateOnly(2025, 1, 5), 3)];
+        Assert.Equal(expectedPayouts, stock.DividendPayouts.Select(p => (p.PayoutDate, p.PayoutAmount)));
+        Assert.Equal(expectedPayouts, etf.DistributionEvents.Select(p => (p.PayoutDate, p.PayoutAmount)));
+        Assert.Equal(expectedSplits, stock.Splits.Select(s => (s.Date, s.SplitRatio)));
+        Assert.Equal(expectedSplits, etf.Splits.Select(s => (s.Date, s.SplitRatio)));
+        foreach (Domain.Securities.Base.PubliclyTradedSecurityBase security in new Domain.Securities.Base.PubliclyTradedSecurityBase[] { stock, etf })
+            Assert.Equal([1, 2, 3, 4], security.PriceHistory.Select(p => p.Date.Day));
+    }
+
+    [Theory]
+    [InlineData(QuoteType.Cryptocurrency)]
+    [InlineData(QuoteType.CurrencyPair)]
+    public void Security_ToDomainEntity_QuoteTypesWithoutPayouts_StillGetTheSortedPriceHistory(string quoteType)
+    {
+        var security = UnorderedHistoryWithPayouts(quoteType).ToDomainEntity();
+
+        Assert.Equal([1, 2, 3, 4], security.PriceHistory.Select(p => p.Date.Day));
+        Assert.Empty(Application.TotalReturnCalculator.GetPayouts(security));
+        Assert.Empty(Domain.Securities.SecurityHistoryValidator.GetSplits(security));
+    }
+
     [Fact]
     public void Security_ToDomainEntity_Stock()
     {

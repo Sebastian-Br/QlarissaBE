@@ -6,7 +6,10 @@ public class Security
 
     public List<DailyPrice> History { get; set; }
 
-    /// <summary>Split events of the unfinished (still REGULAR) last row the client dropped; the event is real even though that row's price and payout are not final.</summary>
+    /// <summary>
+    /// Rows the client removed from the history whose split must still count as an event: the unfinished last row of an open market
+    /// and rows with a non-finite price or payout. Their prices and dividends are not used.
+    /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public List<DailyPrice> DroppedSplitRows { get; } = [];
 
@@ -24,71 +27,67 @@ public class Security
 
     public Domain.Securities.Base.PubliclyTradedSecurityBase ToDomainEntity()
     {
-        Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity;
+        Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity = Info.QuoteType switch
+        {
+            QuoteType.Stock => CreateStock(),
+            QuoteType.ETF => CreateEtf(),
+            QuoteType.Cryptocurrency => CreateCryptoCurrency(),
+            QuoteType.CurrencyPair => CreateCurrencyPair(),
+            _ => throw new NotSupportedException($"QuoteType '{Info.QuoteType}' is not supported.")
+        };
 
-        if (Info.QuoteType == QuoteType.Stock)
-        {
-            var stock = new Domain.Securities.Stock
-            {
-                SecurityType = Domain.Securities.Base.SecurityType.Stock,
-                ISIN = ISIN,
-                InvestorRelationsURL = Info.IrWebsite,
-                BusinessSummary = Info.LongBusinessSummary,
-                SharesOutstanding = Info.SharesOutstanding,
-                DividendRate = Info.DividendRate,
-                TargetMeanPrice = Info.TargetMeanPrice,
-                RecommendationMean = Info.RecommendationMean,
-                DividendPayouts = History.Where(h => h.Dividends > 0)
-                .Select(x => new Domain.Securities.MarketData.DividendPayout
-                {
-                    PayoutDate = x.Date,
-                    PayoutAmount = x.Dividends
-                })
-                .OrderBy(x => x.PayoutDate).ToList(),
-                Splits = GetSplits().ToList()
-            };
-            domainEntity = stock;
-        } else if (Info.QuoteType == QuoteType.ETF)
-        {
-            var etf = new Domain.Securities.ETF
-            {
-                SecurityType = Domain.Securities.Base.SecurityType.ETF,
-                ISIN = ISIN,
-                NetExpenseRatio = Info.NetExpenseRatio,
-                DividendYield = Info.DividendYield,
-                DistributionEvents = History
-                .Where(h => h.Dividends > 0)
-                .Select(x => new Domain.Securities.MarketData.DividendPayout
-                {
-                    PayoutDate = x.Date,
-                    PayoutAmount = x.Dividends
-                })
-                .OrderBy(x => x.PayoutDate).ToList(),
-                Splits = GetSplits().ToList()
-            };
-            domainEntity = etf;
-        } else if (Info.QuoteType == QuoteType.Cryptocurrency)
-        {
-            var cryptoCurrency = new Domain.Securities.CryptoCurrency
-            {
-                SecurityType = Domain.Securities.Base.SecurityType.Cryptocurrency,
-                MarketCapitalization = Info.MarketCap
-            };
-            domainEntity = cryptoCurrency;
-        }
-        else if (Info.QuoteType == QuoteType.CurrencyPair)
-        {
-            var currencyPair = new Domain.Securities.CurrencyPair
-            {
-                SecurityType = Domain.Securities.Base.SecurityType.CurrencyPair
-            };
-            domainEntity = currencyPair;
-        }
-        else
-        {
-            throw new NotSupportedException($"QuoteType '{Info.QuoteType}' is not supported.");
-        }
+        CopySharedFieldsTo(domainEntity);
+        return domainEntity;
+    }
 
+    private Domain.Securities.Stock CreateStock() => new()
+    {
+        SecurityType = Domain.Securities.Base.SecurityType.Stock,
+        ISIN = ISIN,
+        InvestorRelationsURL = Info.IrWebsite,
+        BusinessSummary = Info.LongBusinessSummary,
+        SharesOutstanding = Info.SharesOutstanding,
+        DividendRate = Info.DividendRate,
+        TargetMeanPrice = Info.TargetMeanPrice,
+        RecommendationMean = Info.RecommendationMean,
+        DividendPayouts = GetPayouts(),
+        Splits = GetSplits().ToList()
+    };
+
+    private Domain.Securities.ETF CreateEtf() => new()
+    {
+        SecurityType = Domain.Securities.Base.SecurityType.ETF,
+        ISIN = ISIN,
+        NetExpenseRatio = Info.NetExpenseRatio,
+        DividendYield = Info.DividendYield,
+        // An ETF's payouts are its distribution events; they are read from the history exactly like a stock's dividends.
+        DistributionEvents = GetPayouts(),
+        Splits = GetSplits().ToList()
+    };
+
+    private Domain.Securities.CryptoCurrency CreateCryptoCurrency() => new()
+    {
+        SecurityType = Domain.Securities.Base.SecurityType.Cryptocurrency,
+        MarketCapitalization = Info.MarketCap
+    };
+
+    private static Domain.Securities.CurrencyPair CreateCurrencyPair() => new()
+    {
+        SecurityType = Domain.Securities.Base.SecurityType.CurrencyPair
+    };
+
+    /// <summary>Every row with a positive dividend is a payout, sorted by date. Rows the client dropped from the history are not included.</summary>
+    private List<Domain.Securities.MarketData.DividendPayout> GetPayouts() => History
+        .Where(h => h.Dividends > 0)
+        .Select(x => new Domain.Securities.MarketData.DividendPayout
+        {
+            PayoutDate = x.Date,
+            PayoutAmount = x.Dividends
+        })
+        .OrderBy(x => x.PayoutDate).ToList();
+
+    private void CopySharedFieldsTo(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity)
+    {
         domainEntity.Name = Info.LongName;
         domainEntity.ShortName = Info.ShortName;
         domainEntity.Currency = new Domain.Currency { Symbol = Info.Currency }; // fully loaded later on in the application layer
@@ -104,7 +103,5 @@ public class Security
         var now = DateTime.UtcNow;
         domainEntity.PriceLastUpdatedTime = now;
         domainEntity.LastUpdatedTimeUtc = now;
-
-        return domainEntity;
     }
 }
