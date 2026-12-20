@@ -42,9 +42,13 @@ public sealed class ProcessSupervisor(
     public Task RunAsync(CancellationToken stopping) =>
         Task.WhenAll(services.Select(service => RunServiceAsync(service, stopping)));
 
+    /// <summary>
+    /// Starts the service and restarts it whenever it exits, until the supervisor stops or the service fails in a way that
+    /// a restart cannot fix: its port is held by another process, or it exits with a configuration error code.
+    /// </summary>
     private async Task RunServiceAsync(ManagedServiceDefinition service, CancellationToken stopping)
     {
-        var delay = timings.InitialRestartDelay;
+        var restartDelay = timings.InitialRestartDelay;
         try
         {
             if (service.WaitUntilReady is not null) await service.WaitUntilReady(stopping);
@@ -55,60 +59,30 @@ public sealed class ProcessSupervisor(
 
                 if (service.ListenEndpoint is ValueTuple<string, int> endpoint && await IsListeningAsync(endpoint, stopping))
                 {
-                    // A required port held by another process is a startup failure: nothing is adopted, started or killed.
-                    _status[service.Name] = ServiceStatus.PortConflict;
-                    var message = PortConflictMessage(service.Name, endpoint);
-                    logger.LogError("{Message}", message);
-                    onFatal?.Invoke(service.Name, message);
+                    FailWithPortConflict(service.Name, endpoint);
                     return;
                 }
-                IManagedProcess process;
-                try
+
+                var process = TryStartProcess(service, restartDelay);
+                if (process is null)
                 {
-                    process = launcher.Start(BuildSpec(service));
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    logger.LogError(ex, "Failed to start {Service}; retrying in {Delay}.", service.Name, delay);
-                    _status[service.Name] = ServiceStatus.BackingOff;
-                    await Task.Delay(delay, stopping);
-                    delay = Next(delay);
+                    restartDelay = await WaitBeforeRestartAsync(restartDelay, stopping);
                     continue;
                 }
 
-                _processIds[service.Name] = process.Id;
-                _starts.AddOrUpdate(service.Name, 1, (_, n) => n + 1);
-                _status[service.Name] = ServiceStatus.Running;
-                logger.LogInformation("Started {Service} (pid {Pid}).", service.Name, process.Id);
                 var startedAt = Stopwatch.GetTimestamp();
+                var exitCode = await WaitForExitOrStopAsync(service.Name, process, stopping);
 
-                int exitCode;
-                try
-                {
-                    exitCode = await process.WaitForExitAsync(stopping);
-                }
-                catch (OperationCanceledException)
-                {
-                    await StopAsync(service.Name, process);
-                    throw;
-                }
-
-                process.Dispose();
-                _processIds.TryRemove(service.Name, out _);
                 if (service.NonRestartableExitCodes?.Contains(exitCode) == true)
                 {
-                    _status[service.Name] = ServiceStatus.FailedPermanently;
-                    var message = $"{service.Name} exited with configuration error code {exitCode} and will not be restarted. Fix its configuration (see its output above) and restart the backend.";
-                    logger.LogError("{Message}", message);
-                    onFatal?.Invoke(service.Name, message);
+                    FailWithConfigurationError(service.Name, exitCode);
                     return;
                 }
 
-                if (Stopwatch.GetElapsedTime(startedAt) >= timings.StableRunTime) delay = timings.InitialRestartDelay;
+                if (Stopwatch.GetElapsedTime(startedAt) >= timings.StableRunTime) restartDelay = timings.InitialRestartDelay;
                 _status[service.Name] = ServiceStatus.BackingOff;
-                logger.LogWarning("{Service} exited with code {ExitCode}; restarting in {Delay}.", service.Name, exitCode, delay);
-                await Task.Delay(delay, stopping);
-                delay = Next(delay);
+                logger.LogWarning("{Service} exited with code {ExitCode}; restarting in {Delay}.", service.Name, exitCode, restartDelay);
+                restartDelay = await WaitBeforeRestartAsync(restartDelay, stopping);
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
@@ -116,9 +90,83 @@ public sealed class ProcessSupervisor(
         }
         finally
         {
-            if (_status.GetValueOrDefault(service.Name) is not (ServiceStatus.FailedPermanently or ServiceStatus.PortConflict))
+            if (!EndedWithFatalFailure(service.Name))
                 _status[service.Name] = ServiceStatus.Stopped;
         }
+    }
+
+    /// <summary>Starts the process and records it as running, or logs the failure and returns null so the caller retries.</summary>
+    private IManagedProcess? TryStartProcess(ManagedServiceDefinition service, TimeSpan retryDelay)
+    {
+        IManagedProcess process;
+        try
+        {
+            process = launcher.Start(BuildSpec(service));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Failed to start {Service}; retrying in {Delay}.", service.Name, retryDelay);
+            _status[service.Name] = ServiceStatus.BackingOff;
+            return null;
+        }
+
+        _processIds[service.Name] = process.Id;
+        _starts.AddOrUpdate(service.Name, 1, (_, n) => n + 1);
+        _status[service.Name] = ServiceStatus.Running;
+        logger.LogInformation("Started {Service} (pid {Pid}).", service.Name, process.Id);
+        return process;
+    }
+
+    /// <summary>
+    /// Waits until the process exits and returns its exit code. When the supervisor stops first, the process is killed
+    /// and the cancellation is rethrown.
+    /// </summary>
+    private async Task<int> WaitForExitOrStopAsync(string name, IManagedProcess process, CancellationToken stopping)
+    {
+        int exitCode;
+        try
+        {
+            exitCode = await process.WaitForExitAsync(stopping);
+        }
+        catch (OperationCanceledException)
+        {
+            await StopAsync(name, process);
+            throw;
+        }
+
+        process.Dispose();
+        _processIds.TryRemove(name, out _);
+        return exitCode;
+    }
+
+    /// <returns>The delay to use before the next restart.</returns>
+    private async Task<TimeSpan> WaitBeforeRestartAsync(TimeSpan restartDelay, CancellationToken stopping)
+    {
+        await Task.Delay(restartDelay, stopping);
+        return DoubleRestartDelay(restartDelay);
+    }
+
+    // A required port held by another process is a startup failure: nothing is adopted, started or killed.
+    private void FailWithPortConflict(string name, (string Host, int Port) endpoint)
+    {
+        _status[name] = ServiceStatus.PortConflict;
+        var message = PortConflictMessage(name, endpoint);
+        logger.LogError("{Message}", message);
+        onFatal?.Invoke(name, message);
+    }
+
+    private void FailWithConfigurationError(string name, int exitCode)
+    {
+        _status[name] = ServiceStatus.FailedPermanently;
+        var message = $"{name} exited with configuration error code {exitCode} and will not be restarted. Fix its configuration (see its output above) and restart the backend.";
+        logger.LogError("{Message}", message);
+        onFatal?.Invoke(name, message);
+    }
+
+    private bool EndedWithFatalFailure(string name)
+    {
+        var status = _status.GetValueOrDefault(name);
+        return status == ServiceStatus.FailedPermanently || status == ServiceStatus.PortConflict;
     }
 
     public static string PortConflictMessage(string name, (string Host, int Port) endpoint) =>
@@ -132,7 +180,7 @@ public sealed class ProcessSupervisor(
                 return PortConflictMessage(service.Name, endpoint);
         return null;
     }
-    private TimeSpan Next(TimeSpan delay) =>
+    private TimeSpan DoubleRestartDelay(TimeSpan delay) =>
         TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, timings.MaxRestartDelay.Ticks));
 
     private static ProcessLaunchSpec BuildSpec(ManagedServiceDefinition service)

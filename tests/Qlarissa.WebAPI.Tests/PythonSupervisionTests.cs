@@ -317,6 +317,170 @@ public class PythonSupervisorTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public async Task PortTakenBeforeARestart_IsFatal_AndNothingIsRestarted()
+    {
+        var reserved = new TcpListener(IPAddress.Loopback, 0);
+        reserved.Start();
+        var port = ((IPEndPoint)reserved.LocalEndpoint).Port;
+        reserved.Stop();
+        var launcher = new FakeLauncher();
+        var fatal = new List<string>();
+        var supervisor = new ProcessSupervisor([Service(endpoint: ("127.0.0.1", port))], launcher, Fast, NullLogger.Instance, (n, m) => fatal.Add(m));
+        var run = supervisor.RunAsync(CancellationToken.None);
+        await Eventually(() => launcher.Processes.Count == 1, "first start on the free port");
+
+        using var foreignListener = new TcpListener(IPAddress.Loopback, port);
+        foreignListener.Start();
+        launcher.Processes.First().Exit.SetResult(1);
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(ServiceStatus.PortConflict, supervisor.GetStatus("svc"));
+        Assert.Single(launcher.Processes);
+        Assert.Equal(ProcessSupervisor.PortConflictMessage("svc", ("127.0.0.1", port)), Assert.Single(fatal));
+    }
+
+    [Fact]
+    public async Task StartFailure_IsReportedAsBackingOff_AndShutdownEndsAsStopped()
+    {
+        var launcher = new FakeLauncher();
+        launcher.StartFailures.Enqueue(new InvalidOperationException("cannot start"));
+        var slow = new SupervisorTimings(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(2));
+        var supervisor = new ProcessSupervisor([Service()], launcher, slow, NullLogger.Instance);
+        using var cts = new CancellationTokenSource();
+        var run = supervisor.RunAsync(cts.Token);
+
+        await Eventually(() => supervisor.GetStatus("svc") == ServiceStatus.BackingOff, "backing off after the failed start");
+        Assert.Equal(0, supervisor.GetStartCount("svc"));
+        Assert.Null(supervisor.GetProcessId("svc"));
+
+        cts.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(ServiceStatus.Stopped, supervisor.GetStatus("svc"));
+        Assert.Empty(launcher.Processes);
+    }
+
+    [Fact]
+    public async Task ShutdownWhileWaitingUntilReady_StartsNothing_AndEndsAsStopped()
+    {
+        var launcher = new FakeLauncher();
+        var supervisor = new ProcessSupervisor([Service(gate: ct => Task.Delay(Timeout.Infinite, ct))], launcher, Fast, NullLogger.Instance);
+        using var cts = new CancellationTokenSource();
+        var run = supervisor.RunAsync(cts.Token);
+
+        await Task.Delay(50);
+        cts.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Empty(launcher.Processes);
+        Assert.Equal(ServiceStatus.Stopped, supervisor.GetStatus("svc"));
+    }
+
+    [Fact]
+    public async Task ConfigurationErrorExit_KeepsFailedPermanentlyAndReportsTheExactMessage()
+    {
+        var launcher = new FakeLauncher();
+        var fatal = new List<(string Name, string Message)>();
+        var supervisor = new ProcessSupervisor([Service(fatal: new HashSet<int> { 2 })], launcher, Fast, NullLogger.Instance, (n, m) => fatal.Add((n, m)));
+        var run = supervisor.RunAsync(CancellationToken.None);
+        await Eventually(() => launcher.Processes.Count == 1, "start");
+
+        launcher.Processes.First().Exit.SetResult(2);
+        await run.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(ServiceStatus.FailedPermanently, supervisor.GetStatus("svc"));
+        Assert.Null(supervisor.GetProcessId("svc"));
+        Assert.Equal(
+            ("svc", "svc exited with configuration error code 2 and will not be restarted. Fix its configuration (see its output above) and restart the backend."),
+            Assert.Single(fatal));
+    }
+}
+
+public class PythonServicesHostedServiceTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("pysvc-definitions").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    private PythonServicesHostedService CreateHostedService(PythonServicesOptions settings, string environmentName = "Development") =>
+        new(Options.Create(settings),
+            new PythonServicesOptionsValidatorTests.FakeEnvironment(_dir) { EnvironmentName = environmentName },
+            new Microsoft.Extensions.Hosting.Internal.ApplicationLifetime(NullLogger<Microsoft.Extensions.Hosting.Internal.ApplicationLifetime>.Instance),
+            Options.Create(new PyFinanceOptions
+            {
+                SearchAPI = new SearchApiOptions { BaseUrl = "http://127.0.0.1:7000/" },
+                MarketDataAPI = new MarketDataApiOptions { BaseUrl = "http://localhost:7001/" }
+            }),
+            NullLoggerFactory.Instance);
+
+    [Fact]
+    public void Definitions_StartTheApisFirstAndThePollerLast_WithTheirLaunchSettings()
+    {
+        var settings = new PythonServicesOptions { PythonExecutable = "python.exe", ScriptDirectory = "scripts" };
+        var python = Path.Combine(_dir, "python.exe");
+        var scripts = Path.Combine(_dir, "scripts");
+
+        var definitions = CreateHostedService(settings).BuildDefinitions(settings);
+
+        Assert.Equal(["search_api", "marketdata_api", "market_state_poller"], definitions.Select(d => d.Name));
+        Assert.All(definitions, d => Assert.Equal(python, d.FileName));
+        Assert.All(definitions, d => Assert.Equal(scripts, d.WorkingDirectory));
+        Assert.Equal(["-u", Path.Combine(scripts, "search_api.py")], definitions[0].Arguments);
+        Assert.Equal(["-u", Path.Combine(scripts, "marketdata_api.py")], definitions[1].Arguments);
+        Assert.Equal(["-u", Path.Combine(scripts, "market_state_poller.py")], definitions[2].Arguments);
+
+        Assert.Equal(("127.0.0.1", 7000), definitions[0].ListenEndpoint);
+        Assert.Equal(("localhost", 7001), definitions[1].ListenEndpoint);
+        Assert.Null(definitions[2].ListenEndpoint);
+
+        Assert.Null(definitions[0].WaitUntilReady);
+        Assert.Null(definitions[1].WaitUntilReady);
+        Assert.NotNull(definitions[2].WaitUntilReady);
+        Assert.Null(definitions[0].NonRestartableExitCodes);
+        Assert.Null(definitions[1].NonRestartableExitCodes);
+        Assert.Equal([2], definitions[2].NonRestartableExitCodes!);
+
+        var expectedEnvironment = new Dictionary<string, string?>
+        {
+            ["PYTHONUNBUFFERED"] = "1",
+            ["PYTHONIOENCODING"] = "utf-8",
+            ["ServiceAuth__ApiKey"] = null,
+            ["Jwt__Key"] = null,
+            ["ConnectionStrings__DefaultConnection"] = null
+        };
+        Assert.All(definitions, d => Assert.Equal(expectedEnvironment, d.Environment()));
+    }
+
+    [Fact]
+    public void Definitions_OnlyContainEnabledServices()
+    {
+        var settings = new PythonServicesOptions
+        {
+            PythonExecutable = "python.exe",
+            ScriptDirectory = ".",
+            SearchApi = { Enabled = false },
+            MarketStatePoller = { Enabled = false }
+        };
+
+        var definitions = CreateHostedService(settings).BuildDefinitions(settings);
+
+        Assert.Equal("marketdata_api", Assert.Single(definitions).Name);
+    }
+
+    [Fact]
+    public void SeparateConsoles_AreUsedWhenConfigured_OrInAutoModeForInteractiveWindowsDevelopment()
+    {
+        var development = new PythonServicesOptionsValidatorTests.FakeEnvironment(_dir) { EnvironmentName = "Development" };
+        var production = new PythonServicesOptionsValidatorTests.FakeEnvironment(_dir) { EnvironmentName = "Production" };
+
+        Assert.True(PythonServicesHostedService.ShouldUseSeparateConsoles(ConsoleMode.Separate, production));
+        Assert.False(PythonServicesHostedService.ShouldUseSeparateConsoles(ConsoleMode.Headless, development));
+        Assert.False(PythonServicesHostedService.ShouldUseSeparateConsoles(ConsoleMode.Auto, production));
+        Assert.Equal(
+            OperatingSystem.IsWindows() && Environment.UserInteractive,
+            PythonServicesHostedService.ShouldUseSeparateConsoles(ConsoleMode.Auto, development));
+    }
 }
 
 public class PythonServicesOptionsValidatorTests : IDisposable
@@ -420,6 +584,91 @@ public class PythonServicesOptionsValidatorTests : IDisposable
         o.InitialRestartDelay = TimeSpan.Zero;
         var failures = Validate(o).Failures!.ToList();
         Assert.Contains(failures, f => f.Contains("InitialRestartDelay"));
+    }
+
+    [Fact]
+    public void EveryProblem_IsReportedInOrder_WithItsExactMessage()
+    {
+        File.Delete(Path.Combine(_dir, "search_api.py"));
+        File.Delete(Path.Combine(_dir, "market_state_poller.py"));
+        var options = Valid();
+        options.PythonExecutable = "missing.exe";
+        options.MarketStatePoller.Enabled = false;
+        options.InitialRestartDelay = TimeSpan.Zero;
+        options.MaxRestartDelay = TimeSpan.FromSeconds(-1);
+        options.StableRunTime = TimeSpan.Zero;
+        options.ShutdownTimeout = TimeSpan.Zero;
+        options.ConsoleMode = ConsoleMode.Separate;
+        var pyFinance = Options.Create(new PyFinanceOptions
+        {
+            SearchAPI = new SearchApiOptions { BaseUrl = "http://example.com:7000/" },
+            MarketDataAPI = new MarketDataApiOptions { BaseUrl = "not a url" }
+        });
+
+        var result = new PythonServicesOptionsValidator(new FakeEnvironment(_dir), pyFinance).Validate(null, options);
+
+        var expected = new List<string>
+        {
+            $"PythonServices:PythonExecutable '{Path.Combine(_dir, "missing.exe")}' does not exist.",
+            $"Script '{Path.Combine(_dir, "search_api.py")}' does not exist.",
+            "PythonServices:InitialRestartDelay must be positive.",
+            "PythonServices:MaxRestartDelay must not be shorter than InitialRestartDelay.",
+            "PythonServices:StableRunTime must be positive.",
+            "PythonServices:ShutdownTimeout must be positive."
+        };
+        if (!OperatingSystem.IsWindows())
+            expected.Add("PythonServices:ConsoleMode 'Separate' is only supported on Windows.");
+        expected.Add("PyFinance:SearchAPI:BaseUrl host 'example.com' is not local, so it cannot be a service this backend supervises. Set PythonServices:SearchApi:Enabled to false if the service runs elsewhere.");
+        expected.Add("PyFinance:MarketDataAPI:BaseUrl must be an absolute http(s) URL. Set PythonServices:MarketDataApi:Enabled to false if the service runs elsewhere.");
+        Assert.Equal(expected, result.Failures!);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void UnsetPaths_AreReportedWithTheirExactMessages(string? path)
+    {
+        var options = new PythonServicesOptions { PythonExecutable = path, ScriptDirectory = path };
+
+        var result = Validate(options);
+
+        Assert.Equal(
+            [
+                "PythonServices:PythonExecutable must be set to the Qlarissa_yfinance python executable (environment variable PythonServices__PythonExecutable).",
+                "PythonServices:ScriptDirectory must be set to the directory containing the yfinance scripts."
+            ],
+            result.Failures!);
+    }
+
+    [Fact]
+    public void MissingScriptDirectory_IsReported_WithoutCheckingTheScripts()
+    {
+        var options = Valid();
+        options.ScriptDirectory = "missing-scripts";
+
+        var result = Validate(options);
+
+        Assert.Equal([$"PythonServices:ScriptDirectory '{Path.Combine(_dir, "missing-scripts")}' does not exist."], result.Failures!);
+    }
+
+    [Fact]
+    public void DisabledServices_NeedNeitherScriptsNorBaseUrls()
+    {
+        foreach (var script in new[] { "search_api.py", "marketdata_api.py", "market_state_poller.py" })
+            File.Delete(Path.Combine(_dir, script));
+        var options = Valid();
+        options.SearchApi.Enabled = false;
+        options.MarketDataApi.Enabled = false;
+        options.MarketStatePoller.Enabled = false;
+        var pyFinance = Options.Create(new PyFinanceOptions
+        {
+            SearchAPI = new SearchApiOptions { BaseUrl = "not a url" },
+            MarketDataAPI = new MarketDataApiOptions { BaseUrl = "http://example.com/" }
+        });
+
+        var result = new PythonServicesOptionsValidator(new FakeEnvironment(_dir), pyFinance).Validate(null, options);
+
+        Assert.True(result.Succeeded);
     }
 }
 

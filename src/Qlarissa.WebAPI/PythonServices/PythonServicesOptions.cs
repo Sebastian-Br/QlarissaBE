@@ -48,53 +48,98 @@ public sealed class PythonServicesOptionsValidator(IHostEnvironment environment,
     public const string MarketDataScript = "marketdata_api.py";
     public const string PollerScript = "market_state_poller.py";
 
+    private sealed record ServiceScript(bool IsEnabled, string ScriptName);
+
     public ValidateOptionsResult Validate(string? name, PythonServicesOptions options)
     {
         if (!options.Enabled) return ValidateOptionsResult.Success;
 
-        var errors = Errors(options).ToList();
+        var errors = GetErrors(options).ToList();
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 
-    private IEnumerable<string> Errors(PythonServicesOptions options)
+    private IEnumerable<string> GetErrors(PythonServicesOptions options)
     {
-        var root = environment.ContentRootPath;
+        var contentRoot = environment.ContentRootPath;
 
+        return ValidateExecutable(options, contentRoot)
+            .Concat(ValidateScripts(options, contentRoot))
+            .Concat(ValidateTimings(options))
+            .Concat(ValidateConsoleMode(options))
+            .Concat(ValidateEndpoints(options));
+    }
+
+    private static IEnumerable<string> ValidateExecutable(PythonServicesOptions options, string contentRoot)
+    {
         if (string.IsNullOrWhiteSpace(options.PythonExecutable))
-            yield return "PythonServices:PythonExecutable must be set to the Qlarissa_yfinance python executable (environment variable PythonServices__PythonExecutable).";
-        else if (!File.Exists(options.ResolvePath(options.PythonExecutable, root)))
-            yield return $"PythonServices:PythonExecutable '{options.ResolvePath(options.PythonExecutable, root)}' does not exist.";
-
-        if (string.IsNullOrWhiteSpace(options.ScriptDirectory))
-            yield return "PythonServices:ScriptDirectory must be set to the directory containing the yfinance scripts.";
-        else
         {
-            var scriptDirectory = options.ResolvePath(options.ScriptDirectory, root);
-            if (!Directory.Exists(scriptDirectory))
-                yield return $"PythonServices:ScriptDirectory '{scriptDirectory}' does not exist.";
-            else
-            {
-                var scripts = new[]
-                {
-                    (options.SearchApi.Enabled, SearchScript),
-                    (options.MarketDataApi.Enabled, MarketDataScript),
-                    (options.MarketStatePoller.Enabled, PollerScript)
-                };
-                foreach (var error in scripts.Where(s => s.Item1).Select(s => MissingScript(scriptDirectory, s.Item2)).OfType<string>())
-                    yield return error;
-            }
+            yield return "PythonServices:PythonExecutable must be set to the Qlarissa_yfinance python executable (environment variable PythonServices__PythonExecutable).";
+            yield break;
         }
 
+        var pythonExecutable = options.ResolvePath(options.PythonExecutable, contentRoot);
+        if (!File.Exists(pythonExecutable))
+            yield return $"PythonServices:PythonExecutable '{pythonExecutable}' does not exist.";
+    }
+
+    // The scripts are only checked once their directory is known to exist.
+    private static IEnumerable<string> ValidateScripts(PythonServicesOptions options, string contentRoot)
+    {
+        if (string.IsNullOrWhiteSpace(options.ScriptDirectory))
+        {
+            yield return "PythonServices:ScriptDirectory must be set to the directory containing the yfinance scripts.";
+            yield break;
+        }
+
+        var scriptDirectory = options.ResolvePath(options.ScriptDirectory, contentRoot);
+        if (!Directory.Exists(scriptDirectory))
+        {
+            yield return $"PythonServices:ScriptDirectory '{scriptDirectory}' does not exist.";
+            yield break;
+        }
+
+        foreach (var scriptName in GetEnabledScriptNames(options))
+        {
+            var scriptPath = Path.Combine(scriptDirectory, scriptName);
+            if (!File.Exists(scriptPath))
+                yield return $"Script '{scriptPath}' does not exist.";
+        }
+    }
+
+    private static IEnumerable<string> GetEnabledScriptNames(PythonServicesOptions options)
+    {
+        ServiceScript[] scripts =
+        [
+            new(options.SearchApi.Enabled, SearchScript),
+            new(options.MarketDataApi.Enabled, MarketDataScript),
+            new(options.MarketStatePoller.Enabled, PollerScript)
+        ];
+
+        return scripts.Where(script => script.IsEnabled).Select(script => script.ScriptName);
+    }
+
+    private static IEnumerable<string> ValidateTimings(PythonServicesOptions options)
+    {
         if (options.InitialRestartDelay <= TimeSpan.Zero) yield return "PythonServices:InitialRestartDelay must be positive.";
         if (options.MaxRestartDelay < options.InitialRestartDelay) yield return "PythonServices:MaxRestartDelay must not be shorter than InitialRestartDelay.";
         if (options.StableRunTime <= TimeSpan.Zero) yield return "PythonServices:StableRunTime must be positive.";
         if (options.ShutdownTimeout <= TimeSpan.Zero) yield return "PythonServices:ShutdownTimeout must be positive.";
+    }
+
+    private static IEnumerable<string> ValidateConsoleMode(PythonServicesOptions options)
+    {
         if (options.ConsoleMode == ConsoleMode.Separate && !OperatingSystem.IsWindows())
             yield return "PythonServices:ConsoleMode 'Separate' is only supported on Windows.";
-
-        if (options.SearchApi.Enabled && LocalBindError("SearchAPI", "SearchApi", pyFinance.Value.SearchAPI?.BaseUrl) is string search) yield return search;
-        if (options.MarketDataApi.Enabled && LocalBindError("MarketDataAPI", "MarketDataApi", pyFinance.Value.MarketDataAPI?.BaseUrl) is string marketData) yield return marketData;
     }
+
+    private IEnumerable<string> ValidateEndpoints(PythonServicesOptions options)
+    {
+        if (options.SearchApi.Enabled && LocalBindError("SearchAPI", "SearchApi", pyFinance.Value.SearchAPI?.BaseUrl) is string searchError)
+            yield return searchError;
+        if (options.MarketDataApi.Enabled && LocalBindError("MarketDataAPI", "MarketDataApi", pyFinance.Value.MarketDataAPI?.BaseUrl) is string marketDataError)
+            yield return marketDataError;
+    }
+
     public static bool TryEndpoint(string? baseUrl, out (string Host, int Port) endpoint)
     {
         endpoint = default;
@@ -114,7 +159,4 @@ public sealed class PythonServicesOptionsValidator(IHostEnvironment environment,
             || (System.Net.IPAddress.TryParse(endpoint.Host, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && System.Net.IPAddress.IsLoopback(ip));
         return isLocal ? null : $"PyFinance:{pyFinanceName}:BaseUrl host '{endpoint.Host}' is not local, so it cannot be a service this backend supervises. {hint}";
     }
-
-    private static string? MissingScript(string directory, string script) =>
-        File.Exists(Path.Combine(directory, script)) ? null : $"Script '{Path.Combine(directory, script)}' does not exist.";
 }

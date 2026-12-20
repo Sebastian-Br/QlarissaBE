@@ -27,11 +27,30 @@ public sealed class PythonServicesHostedService(
     {
         await Task.Yield();
         var settings = options.Value;
-        var separate = settings.ConsoleMode == ConsoleMode.Separate
-            || (settings.ConsoleMode == ConsoleMode.Auto && OperatingSystem.IsWindows() && Environment.UserInteractive && environment.IsDevelopment());
-        using var launcher = new ProcessLauncher(loggerFactory.CreateLogger<ProcessLauncher>(), separate);
+        using var launcher = new ProcessLauncher(loggerFactory.CreateLogger<ProcessLauncher>(), ShouldUseSeparateConsoles(settings.ConsoleMode, environment));
+        var supervisor = CreateSupervisor(settings, launcher);
+        await supervisor.RunAsync(stoppingToken);
+    }
+
+    /// <summary>
+    /// Separate console windows are used when configured explicitly, or in Auto mode when a developer runs the backend
+    /// interactively on Windows in Development. Otherwise the services run headless.
+    /// </summary>
+    internal static bool ShouldUseSeparateConsoles(ConsoleMode consoleMode, IHostEnvironment environment)
+    {
+        if (consoleMode == ConsoleMode.Separate)
+            return true;
+
+        return consoleMode == ConsoleMode.Auto
+            && OperatingSystem.IsWindows()
+            && Environment.UserInteractive
+            && environment.IsDevelopment();
+    }
+
+    private ProcessSupervisor CreateSupervisor(PythonServicesOptions settings, ProcessLauncher launcher)
+    {
         var logger = loggerFactory.CreateLogger<PythonServicesHostedService>();
-        var supervisor = new ProcessSupervisor(
+        return new ProcessSupervisor(
             _definitions ?? BuildDefinitions(settings),
             launcher,
             new SupervisorTimings(settings.InitialRestartDelay, settings.MaxRestartDelay, settings.StableRunTime, settings.ShutdownTimeout),
@@ -43,15 +62,16 @@ public sealed class PythonServicesHostedService(
                 Environment.ExitCode = 1;
                 lifetime.StopApplication();
             });
-        await supervisor.RunAsync(stoppingToken);
     }
-    private List<ManagedServiceDefinition> BuildDefinitions(PythonServicesOptions settings)
+
+    /// <summary>Returns the enabled services in start order: the search API, the market data API and then the poller.</summary>
+    internal List<ManagedServiceDefinition> BuildDefinitions(PythonServicesOptions settings)
     {
         var root = environment.ContentRootPath;
         var python = settings.ResolvePath(settings.PythonExecutable!, root);
-        var scripts = settings.ResolvePath(settings.ScriptDirectory!, root);
+        var scriptDirectory = settings.ResolvePath(settings.ScriptDirectory!, root);
         // The scripts read their own settings (ports, QLARISSA_* variables) from the ambient environment; only the backend's own secrets are kept out.
-        var none = new Dictionary<string, string?>
+        var environmentOverrides = new Dictionary<string, string?>
         {
             ["PYTHONUNBUFFERED"] = "1",
             ["PYTHONIOENCODING"] = "utf-8",
@@ -63,23 +83,36 @@ public sealed class PythonServicesHostedService(
 
         if (settings.SearchApi.Enabled)
         {
-            PythonServicesOptionsValidator.TryEndpoint(pyFinance.Value.SearchAPI.BaseUrl, out var endpoint);
-            definitions.Add(new("search_api", python, ["-u", Path.Combine(scripts, PythonServicesOptionsValidator.SearchScript)], scripts, () => none, endpoint));
+            definitions.Add(CreateApiService(
+                "search_api", PythonServicesOptionsValidator.SearchScript, pyFinance.Value.SearchAPI.BaseUrl, python, scriptDirectory, environmentOverrides));
         }
         if (settings.MarketDataApi.Enabled)
         {
-            PythonServicesOptionsValidator.TryEndpoint(pyFinance.Value.MarketDataAPI.BaseUrl, out var endpoint);
-            definitions.Add(new("marketdata_api", python, ["-u", Path.Combine(scripts, PythonServicesOptionsValidator.MarketDataScript)], scripts, () => none, endpoint));
+            definitions.Add(CreateApiService(
+                "marketdata_api", PythonServicesOptionsValidator.MarketDataScript, pyFinance.Value.MarketDataAPI.BaseUrl, python, scriptDirectory, environmentOverrides));
         }
         if (settings.MarketStatePoller.Enabled)
         {
             definitions.Add(new(
-                "market_state_poller", python, ["-u", Path.Combine(scripts, PythonServicesOptionsValidator.PollerScript)], scripts,
-                () => none,
+                "market_state_poller", python, ["-u", Path.Combine(scriptDirectory, PythonServicesOptionsValidator.PollerScript)], scriptDirectory,
+                () => environmentOverrides,
                 WaitUntilReady: WaitForBackendAsync,
                 NonRestartableExitCodes: new HashSet<int> { ConfigurationErrorExitCode }));
         }
         return definitions;
+    }
+
+    // An API service listens on the host and port of the BaseUrl the backend uses to call it; the validator has already checked that URL.
+    private static ManagedServiceDefinition CreateApiService(
+        string name,
+        string scriptName,
+        string? baseUrl,
+        string python,
+        string scriptDirectory,
+        IReadOnlyDictionary<string, string?> environmentOverrides)
+    {
+        PythonServicesOptionsValidator.TryEndpoint(baseUrl, out var endpoint);
+        return new(name, python, ["-u", Path.Combine(scriptDirectory, scriptName)], scriptDirectory, () => environmentOverrides, endpoint);
     }
 
     // The poller needs the backend to accept requests, so it only starts once Kestrel is listening.
