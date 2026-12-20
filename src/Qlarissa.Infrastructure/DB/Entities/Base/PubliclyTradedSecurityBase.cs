@@ -94,19 +94,32 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
     internal SecurityUpdateKind UpdateFromDomainEntity(Domain.Securities.Base.PubliclyTradedSecurityBase domainEntity)
     {
         var incomingDbEntity = FromDomainEntity(domainEntity);
-        var hasNewPrice = incomingDbEntity.PriceHistory.Any(p => p.Date > PriceHistoryLastDataPointDate);
+        var hasNewPrices = incomingDbEntity.PriceHistory.Any(p => p.Date > PriceHistoryLastDataPointDate);
+        if (!hasNewPrices)
+            return ApplyNewSplitsOnly(incomingDbEntity);
 
-        if (!hasNewPrice)
+        ApplyFullUpdate(incomingDbEntity);
+        return SecurityUpdateKind.Full;
+    }
+
+    /// <summary>
+    /// No new prices: only newly observed splits (stocks and ETFs) are applied to the stored history. The marker, price and timestamps
+    /// stay as they are.
+    /// </summary>
+    private SecurityUpdateKind ApplyNewSplitsOnly(PubliclyTradedSecurityBase incomingDbEntity)
+    {
+        var newSplitCount = this switch
         {
-            var applied = this switch
-            {
-                Stock => IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"Stock {Name}"),
-                ETF => IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"ETF {Name}"),
-                _ => 0
-            };
-            return applied > 0 ? SecurityUpdateKind.SplitsOnly : SecurityUpdateKind.NoChange;
-        }
+            Stock => IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"Stock {Name}"),
+            ETF => IncrementalHistoryUpdater.Apply(this, incomingDbEntity, $"ETF {Name}"),
+            _ => 0
+        };
+        return newSplitCount > 0 ? SecurityUpdateKind.SplitsOnly : SecurityUpdateKind.NoChange;
+    }
 
+    /// <summary>New prices: updates the descriptive fields, merges the history and moves the marker to the newest incoming price.</summary>
+    private void ApplyFullUpdate(PubliclyTradedSecurityBase incomingDbEntity)
+    {
         Name = incomingDbEntity.Name;
         ShortName = incomingDbEntity.ShortName;
         Symbol = incomingDbEntity.Symbol;
@@ -132,7 +145,6 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         PriceLastUpdatedTime = now;
         LastUpdatedTimeUtc = now;
         PriceHistoryLastDataPointDate = incomingDbEntity.PriceHistory.Max(p => p.Date);
-        return SecurityUpdateKind.Full;
     }
 }
 public class PubliclyTradedSecurityBaseConfiguration : IEntityTypeConfiguration<PubliclyTradedSecurityBase>

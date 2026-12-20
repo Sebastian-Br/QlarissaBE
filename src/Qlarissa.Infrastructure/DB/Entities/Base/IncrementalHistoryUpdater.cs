@@ -29,66 +29,109 @@ internal static class IncrementalHistoryUpdater
     /// <returns>The number of newly applied splits.</returns>
     public static int Apply(PubliclyTradedSecurityBase target, PubliclyTradedSecurityBase incoming, string description)
     {
-        var last = target.PriceHistoryLastDataPointDate;
+        var lastStoredDate = target.PriceHistoryLastDataPointDate;
 
-        var stored = target.Splits.ToDictionary(s => s.Date);
+        // 1. Validate everything; nothing is changed yet.
+        var newSplits = FindNewSplits(target, incoming, description, lastStoredDate);
+        var storedPrices = target.PriceHistory.ToDictionary(p => p.Date);
+        var storedPayouts = target.DividendPayouts.ToDictionary(p => p.PayoutDate);
+        var storedRowsMayBeRestated = newSplits.Count > 0;
+        if (FindInvalidIncomingPrice(incoming, storedPrices, lastStoredDate, storedRowsMayBeRestated) is DailyPrice invalidPrice)
+            throw new InvalidOperationException($"Incoming price history for {description} contains an entry for {invalidPrice.Date:yyyy-MM-dd}, attempting to insert entries before or at {lastStoredDate:yyyy-MM-dd}.");
+        if (FindInvalidIncomingPayout(incoming, storedPayouts, lastStoredDate, storedRowsMayBeRestated) is DividendPayout invalidPayout)
+            throw new InvalidOperationException($"Incoming payout history for {description} contains an entry for {invalidPayout.PayoutDate:yyyy-MM-dd}, attempting to insert entries before or at {lastStoredDate:yyyy-MM-dd}.");
+
+        // 2. Apply: adjust the stored history for each new split, then merge the incoming rows.
+        foreach (var split in newSplits)
+            AdjustStoredHistoryForNewSplit(target, split);
+        MergeIncomingPrices(target, incoming, storedPrices, lastStoredDate);
+        MergeIncomingPayouts(target, incoming, storedPayouts, lastStoredDate);
+
+        return newSplits.Count;
+    }
+
+    /// <summary>
+    /// Returns the incoming splits that are not recorded yet, ordered by date. A split that is already recorded must have the same
+    /// ratio; a split that is not recorded must be after the last stored date, because only then do all stored rows precede it.
+    /// </summary>
+    private static List<Split> FindNewSplits(PubliclyTradedSecurityBase target, PubliclyTradedSecurityBase incoming, string description, DateOnly lastStoredDate)
+    {
+        var recordedSplits = target.Splits.ToDictionary(s => s.Date);
         var newSplits = new List<Split>();
         foreach (var split in incoming.Splits.OrderBy(s => s.Date))
         {
-            if (stored.TryGetValue(split.Date, out var existing))
+            if (recordedSplits.TryGetValue(split.Date, out var recorded))
             {
-                if (Math.Abs(existing.SplitRatio - split.SplitRatio) > RatioTolerance * Math.Max(existing.SplitRatio, split.SplitRatio))
-                    throw new InvalidOperationException($"The split of {description} on {split.Date:yyyy-MM-dd} is already recorded with ratio {existing.SplitRatio}, but the incoming ratio is {split.SplitRatio}.");
+                if (HaveDifferentRatios(recorded, split))
+                    throw new InvalidOperationException($"The split of {description} on {split.Date:yyyy-MM-dd} is already recorded with ratio {recorded.SplitRatio}, but the incoming ratio is {split.SplitRatio}.");
                 continue;
             }
 
-            if (split.Date <= last)
-                throw new InvalidOperationException($"Incoming split of {description} on {split.Date:yyyy-MM-dd} is not recorded but is not after {last:yyyy-MM-dd}; it can not be applied reliably.");
+            if (split.Date <= lastStoredDate)
+                throw new InvalidOperationException($"Incoming split of {description} on {split.Date:yyyy-MM-dd} is not recorded but is not after {lastStoredDate:yyyy-MM-dd}; it can not be applied reliably.");
 
             newSplits.Add(split);
         }
 
-        // Entries at or before the marker are only acceptable as re-statements of stored rows alongside a new split (pre-existing behavior):
-        // they replace the stored row after the split adjustment, so nothing is adjusted twice.
-        var existingPrices = target.PriceHistory.ToDictionary(p => p.Date);
-        var existingPayouts = target.DividendPayouts.ToDictionary(p => p.PayoutDate);
-        if (incoming.PriceHistory.FirstOrDefault(p => p.Date <= last && (newSplits.Count == 0 || !existingPrices.ContainsKey(p.Date))) is DailyPrice oldPrice)
-            throw new InvalidOperationException($"Incoming price history for {description} contains an entry for {oldPrice.Date:yyyy-MM-dd}, attempting to insert entries before or at {last:yyyy-MM-dd}.");
-        if (incoming.DividendPayouts.FirstOrDefault(p => p.PayoutDate <= last && (newSplits.Count == 0 || !existingPayouts.ContainsKey(p.PayoutDate))) is DividendPayout oldPayout)
-            throw new InvalidOperationException($"Incoming payout history for {description} contains an entry for {oldPayout.PayoutDate:yyyy-MM-dd}, attempting to insert entries before or at {last:yyyy-MM-dd}.");
-        foreach (var split in newSplits)
+        return newSplits;
+    }
+
+    private static bool HaveDifferentRatios(Split recorded, Split incoming)
+        => Math.Abs(recorded.SplitRatio - incoming.SplitRatio) > RatioTolerance * Math.Max(recorded.SplitRatio, incoming.SplitRatio);
+
+    /// <summary>
+    /// The key rule for old rows (at or before the last stored date): they are only accepted as restatements of stored rows, and only
+    /// when a new split arrives. Returns the first incoming price that breaks this rule, or null.
+    /// </summary>
+    private static DailyPrice? FindInvalidIncomingPrice(PubliclyTradedSecurityBase incoming, Dictionary<DateOnly, DailyPrice> storedPrices, DateOnly lastStoredDate, bool storedRowsMayBeRestated)
+        => incoming.PriceHistory.FirstOrDefault(price => price.Date <= lastStoredDate && !(storedRowsMayBeRestated && storedPrices.ContainsKey(price.Date)));
+
+    /// <summary>The same rule as <see cref="FindInvalidIncomingPrice"/>, for payouts.</summary>
+    private static DividendPayout? FindInvalidIncomingPayout(PubliclyTradedSecurityBase incoming, Dictionary<DateOnly, DividendPayout> storedPayouts, DateOnly lastStoredDate, bool storedRowsMayBeRestated)
+        => incoming.DividendPayouts.FirstOrDefault(payout => payout.PayoutDate <= lastStoredDate && !(storedRowsMayBeRestated && storedPayouts.ContainsKey(payout.PayoutDate)));
+
+    /// <summary>Divides every stored price and payout before the split date by the split ratio, then records the split.</summary>
+    private static void AdjustStoredHistoryForNewSplit(PubliclyTradedSecurityBase target, Split split)
+    {
+        foreach (var price in target.PriceHistory.Where(p => p.Date < split.Date))
         {
-            foreach (var price in target.PriceHistory.Where(p => p.Date < split.Date))
-            {
-                price.Open /= split.SplitRatio;
-                price.High /= split.SplitRatio;
-                price.Low /= split.SplitRatio;
-                price.Close /= split.SplitRatio;
-                price.Average /= split.SplitRatio;
-            }
-
-            foreach (var payout in target.DividendPayouts.Where(p => p.PayoutDate < split.Date))
-                payout.PayoutAmount /= split.SplitRatio;
-
-            target.Splits.Add(split);
+            price.Open /= split.SplitRatio;
+            price.High /= split.SplitRatio;
+            price.Low /= split.SplitRatio;
+            price.Close /= split.SplitRatio;
+            price.Average /= split.SplitRatio;
         }
 
+        foreach (var payout in target.DividendPayouts.Where(p => p.PayoutDate < split.Date))
+            payout.PayoutAmount /= split.SplitRatio;
+
+        target.Splits.Add(split);
+    }
+
+    /// <summary>
+    /// Incoming rows after the last stored date are added. Older rows are validated restatements: they overwrite the stored row,
+    /// which was already split-adjusted above, so nothing is adjusted twice.
+    /// </summary>
+    private static void MergeIncomingPrices(PubliclyTradedSecurityBase target, PubliclyTradedSecurityBase incoming, Dictionary<DateOnly, DailyPrice> storedPrices, DateOnly lastStoredDate)
+    {
         foreach (var price in incoming.PriceHistory)
         {
-            if (price.Date <= last)
-                existingPrices[price.Date].UpdateFromDbEntity(price);
+            if (price.Date <= lastStoredDate)
+                storedPrices[price.Date].UpdateFromDbEntity(price);
             else
                 target.PriceHistory.Add(price);
         }
+    }
 
+    /// <summary>The same merge as <see cref="MergeIncomingPrices"/>, for payouts.</summary>
+    private static void MergeIncomingPayouts(PubliclyTradedSecurityBase target, PubliclyTradedSecurityBase incoming, Dictionary<DateOnly, DividendPayout> storedPayouts, DateOnly lastStoredDate)
+    {
         foreach (var payout in incoming.DividendPayouts)
         {
-            if (payout.PayoutDate <= last)
-                existingPayouts[payout.PayoutDate].UpdateFromDbEntity(payout);
+            if (payout.PayoutDate <= lastStoredDate)
+                storedPayouts[payout.PayoutDate].UpdateFromDbEntity(payout);
             else
                 target.DividendPayouts.Add(payout);
         }
-
-        return newSplits.Count;
     }
 }
