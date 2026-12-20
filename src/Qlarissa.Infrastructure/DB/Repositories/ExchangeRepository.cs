@@ -83,35 +83,46 @@ public sealed class ExchangeRepository(ApplicationDbContext context) : IExchange
             .Where(e => _context.Set<Entities.Base.PubliclyTradedSecurityBase>().Any(s => s.ExchangeId == e.Id))
             .Select(e => new { e.Id, e.ShortName })
             .ToListAsync(cancellationToken);
-        var ids = exchanges.Select(e => e.Id).ToList();
+        var exchangeIds = exchanges.Select(e => e.Id).ToList();
 
         // Rows after the cutoff are few (only state changes are stored), so they are read directly.
-        var windowRows = await _context.ExchangeHistories
+        var windowObservations = await _context.ExchangeHistories
             .AsNoTracking()
-            .Where(h => ids.Contains(h.ExchangeId) && h.ObservedAtUtc > cutoffUtc)
-            .Select(h => new { h.ExchangeId, h.State, h.ObservedAtUtc, h.Id })
+            .Where(h => exchangeIds.Contains(h.ExchangeId) && h.ObservedAtUtc > cutoffUtc)
+            .Select(h => new StateObservation(h.ExchangeId, h.State, h.ObservedAtUtc, h.Id))
             .ToListAsync(cancellationToken);
 
-        var baselines = new Dictionary<int, MarketState>();
-        foreach (var id in ids)
-        {
-            var baseline = await _context.ExchangeHistories
-                .AsNoTracking()
-                .Where(h => h.ExchangeId == id && h.ObservedAtUtc <= cutoffUtc)
+        // The baseline of an exchange is its newest state at or before the cutoff (the higher id wins a tie); one query for all exchanges.
+        var baselines = await _context.ExchangeHistories
+            .AsNoTracking()
+            .Where(h => exchangeIds.Contains(h.ExchangeId) && h.ObservedAtUtc <= cutoffUtc)
+            .GroupBy(h => h.ExchangeId)
+            .Select(observationsOfExchange => observationsOfExchange
                 .OrderByDescending(h => h.ObservedAtUtc).ThenByDescending(h => h.Id)
-                .Select(h => (MarketState?)h.State)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (baseline is not null)
-                baselines[id] = baseline.Value;
-        }
+                .Select(h => new { h.ExchangeId, h.State })
+                .First())
+            .ToDictionaryAsync(baseline => baseline.ExchangeId, baseline => baseline.State, cancellationToken);
 
-        return exchanges.Select(e =>
+        return exchanges.Select(exchange =>
         {
-            var rows = windowRows.Where(r => r.ExchangeId == e.Id).OrderBy(r => r.ObservedAtUtc).ThenBy(r => r.Id).ToList();
-            MarketState? baseline = baselines.TryGetValue(e.Id, out var b) ? b : null;
-            MarketState? latest = rows.Count > 0 ? rows[^1].State : baseline;
-            return new ExchangeStateSummary(e.Id, e.ShortName, baseline, rows.Any(r => r.State != MarketState.Regular), latest);
+            MarketState? baseline = baselines.TryGetValue(exchange.Id, out var baselineState) ? baselineState : null;
+            var observationsInWindow = windowObservations.Where(observation => observation.ExchangeId == exchange.Id);
+            return BuildStateSummary(exchange.Id, exchange.ShortName, baseline, observationsInWindow);
         }).ToList();
+    }
+
+    private sealed record StateObservation(int ExchangeId, MarketState State, DateTime ObservedAtUtc, long Id);
+
+    /// <summary>
+    /// Summarizes one exchange: the latest state is the newest observation in the window (ordered by observation time, then id),
+    /// or the baseline when the window has no observations.
+    /// </summary>
+    private static ExchangeStateSummary BuildStateSummary(int exchangeId, string shortName, MarketState? baseline, IEnumerable<StateObservation> observationsInWindow)
+    {
+        var chronological = observationsInWindow.OrderBy(observation => observation.ObservedAtUtc).ThenBy(observation => observation.Id).ToList();
+        MarketState? latest = chronological.Count > 0 ? chronological[^1].State : baseline;
+        var hadNonRegularStateInWindow = chronological.Any(observation => observation.State != MarketState.Regular);
+        return new ExchangeStateSummary(exchangeId, shortName, baseline, hadNonRegularStateInWindow, latest);
     }
 
     public async Task<IReadOnlyList<ExchangeMarketObservation>?> GetRecentMarketStatesAsync(

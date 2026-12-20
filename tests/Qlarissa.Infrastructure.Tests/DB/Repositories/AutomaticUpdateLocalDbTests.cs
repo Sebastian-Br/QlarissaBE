@@ -216,6 +216,66 @@ public sealed class AutomaticUpdateLocalDbTests : IAsyncLifetime
         Assert.Equal(new(summaries["FLAP"].ExchangeId, "FLAP", MarketState.Regular, true, MarketState.Regular), summaries["FLAP"]);
     }
 
+    [Fact]
+    public async Task StateSummaries_MultipleExchanges_CutoffIsInclusive_TiesUseTheHigherId_AndTheQueryCountIsFixed()
+    {
+        if (!_available) return;
+        var cutoff = T0;
+        var tie = await SeedAsync("TIE", 1);              // two baseline rows exactly at the cutoff: the later-inserted one wins
+        var older = await SeedAsync("OLDER", 2);          // several rows before the cutoff: the newest is the baseline
+        var windowTie = await SeedAsync("WINTIE", 1);     // two window rows at the same time: the later-inserted one is the latest
+        var unordered = await SeedAsync("UNORDERED", 1);  // window rows inserted out of time order: time decides, not id
+        await SeedAsync("NOHISTORY", 1);                  // securities but no history at all
+        await using (var ctx = NewContext())
+        {
+            void Add(int exchangeId, MarketState state, DateTime observedAt)
+                => ctx.ExchangeHistories.Add(new Infrastructure.DB.Entities.ExchangeHistory { ExchangeId = exchangeId, State = state, ObservedAtUtc = observedAt });
+
+            Add(tie, MarketState.Regular, cutoff);
+            await ctx.SaveChangesAsync();
+            Add(tie, MarketState.Closed, cutoff);
+            Add(older, MarketState.Closed, cutoff.AddDays(-3));
+            Add(older, MarketState.Regular, cutoff.AddDays(-2));
+            Add(windowTie, MarketState.Regular, cutoff.AddDays(-1));
+            await ctx.SaveChangesAsync();
+            Add(windowTie, MarketState.Closed, cutoff.AddSeconds(1));
+            await ctx.SaveChangesAsync();
+            Add(windowTie, MarketState.Regular, cutoff.AddSeconds(1));
+            await ctx.SaveChangesAsync();
+            Add(unordered, MarketState.Regular, cutoff.AddHours(3));
+            await ctx.SaveChangesAsync();
+            Add(unordered, MarketState.PostPost, cutoff.AddHours(1));
+            await ctx.SaveChangesAsync();
+        }
+
+        var commands = new CommandCounter();
+        await using var read = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(ConnectionString).AddInterceptors(commands).Options);
+        var summaries = await new ExchangeRepository(read).GetStateSummariesAsync(cutoff, default);
+        var byName = summaries.ToDictionary(s => s.ShortName);
+
+        Assert.Equal(5, summaries.Count);
+        Assert.Equal(new(tie, "TIE", MarketState.Closed, false, MarketState.Closed), byName["TIE"]);
+        Assert.Equal(new(older, "OLDER", MarketState.Regular, false, MarketState.Regular), byName["OLDER"]);
+        Assert.Equal(new(windowTie, "WINTIE", MarketState.Regular, true, MarketState.Regular), byName["WINTIE"]);
+        Assert.Equal(new(unordered, "UNORDERED", null, true, MarketState.Regular), byName["UNORDERED"]);
+        Assert.Equal(new(byName["NOHISTORY"].ExchangeId, "NOHISTORY", null, false, null), byName["NOHISTORY"]);
+        // Exchanges, window rows and baselines: one query each, however many exchanges there are.
+        Assert.Equal(3, commands.Count);
+    }
+
+    private sealed class CommandCounter : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public int Count { get; private set; }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
+
     private SecurityRepository NewSecurityRepository(ApplicationDbContext ctx) => new(
         Microsoft.Extensions.Logging.Abstractions.NullLogger<SecurityRepository>.Instance,
         new ZiggyCreatures.Caching.Fusion.FusionCache(new ZiggyCreatures.Caching.Fusion.FusionCacheOptions()),
