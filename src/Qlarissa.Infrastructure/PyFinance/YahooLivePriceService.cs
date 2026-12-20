@@ -126,7 +126,7 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
             }
 
             await SubscribeAsync(symbols, stoppingToken);
-            await RunYahooWorkerAsync(stoppingToken);
+            await ReconnectWithBackoffAsync(stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -138,7 +138,15 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
         }
     }
 
-    private async Task RunYahooWorkerAsync(CancellationToken stoppingToken)
+    /// <summary>
+    /// Keeps a Yahoo WebSocket session running until the service stops.
+    /// </summary>
+    /// <remarks>
+    /// When a session ends without an error (its receive loop saw that the socket is no longer open), the next session
+    /// starts immediately and the reconnect delay is reset. When a session fails, the service waits for the reconnect delay
+    /// and then doubles it, up to MaximumReconnectDelay.
+    /// </remarks>
+    private async Task ReconnectWithBackoffAsync(CancellationToken stoppingToken)
     {
         var reconnectDelay = _options.InitialReconnectDelay;
 
@@ -146,7 +154,7 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
         {
             try
             {
-                await RunYahooConnectionAsync(stoppingToken);
+                await RunConnectedSessionAsync(stoppingToken);
                 reconnectDelay = _options.InitialReconnectDelay;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -157,21 +165,50 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
             {
                 _logger.LogWarning(ex, "Yahoo WebSocket connection failed. Reconnecting in {Delay}.", reconnectDelay);
 
-                try
-                {
-                    await Task.Delay(reconnectDelay, stoppingToken);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                var serviceIsStopping = !await WaitBeforeReconnectAsync(reconnectDelay, stoppingToken);
+                if (serviceIsStopping)
                 {
                     return;
                 }
 
-                reconnectDelay = TimeSpan.FromMilliseconds(Math.Min(reconnectDelay.TotalMilliseconds * 2, _options.MaximumReconnectDelay.TotalMilliseconds));
+                reconnectDelay = DoubleReconnectDelay(reconnectDelay);
             }
         }
     }
 
-    private async Task RunYahooConnectionAsync(CancellationToken stoppingToken)
+    /// <returns>False when the service stopped during the wait.</returns>
+    private static async Task<bool> WaitBeforeReconnectAsync(TimeSpan reconnectDelay, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(reconnectDelay, stoppingToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private TimeSpan DoubleReconnectDelay(TimeSpan reconnectDelay)
+    {
+        return TimeSpan.FromMilliseconds(Math.Min(reconnectDelay.TotalMilliseconds * 2, _options.MaximumReconnectDelay.TotalMilliseconds));
+    }
+
+    /// <summary>
+    /// Runs one Yahoo WebSocket connection: connects, subscribes to all symbols and then reacts to whichever happens first,
+    /// until the receive loop ends or the service stops.
+    /// </summary>
+    /// <remarks>
+    /// This session owns the socket and three tasks:
+    /// the receive loop (the only receive operation on the socket), the heartbeat timer, which resends all subscriptions,
+    /// and the wait for new subscriptions, which sends only the added symbols.
+    /// All sends happen on this method's loop, so the socket never has concurrent sends.
+    /// On exit the socket is aborted and the receive loop is always awaited, ignoring its errors because the connection is
+    /// being torn down. The heartbeat and subscription waits are not awaited; they hold no resources and are simply abandoned.
+    /// An exception from the receive loop ends the session with that exception.
+    /// </remarks>
+    private async Task RunConnectedSessionAsync(CancellationToken stoppingToken)
     {
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(new Uri(YahooWebSocketUrl), stoppingToken);
@@ -180,9 +217,8 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
         var currentSubscriptions = GetSubscribedSymbols();
         await SendSubscribeAsync(socket, currentSubscriptions, stoppingToken);
 
-        // Exactly one receive operation is active for this socket.
         var receiveTask = ReceiveLoopAsync(socket, stoppingToken);
-        var heartbeatTask = Task.Delay(TimeSpan.FromSeconds(YahooHeartbeatSeconds), stoppingToken);
+        var heartbeatTask = WaitForNextHeartbeatAsync(stoppingToken);
         var subscriptionChangeTask = WaitForSubscriptionChangeAsync(stoppingToken);
 
         try
@@ -199,35 +235,61 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
 
                 if (completedTask == subscriptionChangeTask)
                 {
-                    DrainSubscriptionChanges();
-                    var desiredSubscriptions = GetSubscribedSymbols();
-                    var addedSymbols = desiredSubscriptions
-                        .Except(currentSubscriptions, StringComparer.OrdinalIgnoreCase)
-                        .ToArray();
-
-                    await SendSubscribeAsync(socket, addedSymbols, stoppingToken);
-                    currentSubscriptions = desiredSubscriptions;
+                    currentSubscriptions = await SubscribeToAddedSymbolsAsync(socket, currentSubscriptions, stoppingToken);
                     subscriptionChangeTask = WaitForSubscriptionChangeAsync(stoppingToken);
-                    continue;
                 }
-
-                currentSubscriptions = GetSubscribedSymbols();
-                await SendSubscribeAsync(socket, currentSubscriptions, stoppingToken);
-                heartbeatTask = Task.Delay(TimeSpan.FromSeconds(YahooHeartbeatSeconds), stoppingToken);
+                else
+                {
+                    currentSubscriptions = await ResendAllSubscriptionsAsync(socket, stoppingToken);
+                    heartbeatTask = WaitForNextHeartbeatAsync(stoppingToken);
+                }
             }
         }
         finally
         {
             socket.Abort();
+            await WaitForReceiveLoopToEndAsync(receiveTask);
+        }
+    }
 
-            try
-            {
-                await receiveTask;
-            }
-            catch
-            {
-                // The connection is already being torn down.
-            }
+    /// <returns>The subscriptions after the change.</returns>
+    private async Task<HashSet<string>> SubscribeToAddedSymbolsAsync(
+        ClientWebSocket socket,
+        HashSet<string> currentSubscriptions,
+        CancellationToken cancellationToken)
+    {
+        DrainSubscriptionChanges();
+        var desiredSubscriptions = GetSubscribedSymbols();
+        var addedSymbols = desiredSubscriptions
+            .Except(currentSubscriptions, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        await SendSubscribeAsync(socket, addedSymbols, cancellationToken);
+        return desiredSubscriptions;
+    }
+
+    /// <returns>The subscriptions that were sent.</returns>
+    private async Task<HashSet<string>> ResendAllSubscriptionsAsync(ClientWebSocket socket, CancellationToken cancellationToken)
+    {
+        var allSubscriptions = GetSubscribedSymbols();
+        await SendSubscribeAsync(socket, allSubscriptions, cancellationToken);
+        return allSubscriptions;
+    }
+
+    private static Task WaitForNextHeartbeatAsync(CancellationToken cancellationToken)
+    {
+        return Task.Delay(TimeSpan.FromSeconds(YahooHeartbeatSeconds), cancellationToken);
+    }
+
+    private static async Task WaitForReceiveLoopToEndAsync(Task receiveTask)
+    {
+        try
+        {
+            await receiveTask;
+        }
+        catch
+        {
+            // The connection is already being torn down.
         }
     }
 
@@ -347,7 +409,7 @@ public sealed class YahooLivePriceService : BackgroundService, ILivePriceService
     }
 
     // Yahoo send operations
-    // These are ONLY called by RunYahooConnectionAsync, ensuring that ClientWebSocket never receives concurrent sends.
+    // These are ONLY called by RunConnectedSessionAsync, ensuring that ClientWebSocket never receives concurrent sends.
     private static async Task SendSubscribeAsync(ClientWebSocket socket, IReadOnlyCollection<string> symbols, CancellationToken cancellationToken)
     {
         if (symbols.Count == 0)
