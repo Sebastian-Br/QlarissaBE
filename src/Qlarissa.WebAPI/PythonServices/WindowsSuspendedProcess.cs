@@ -25,8 +25,8 @@ internal static class WindowsSuspendedProcess
         bool atomicJob = true)
     {
         var commandLine = new StringBuilder();
-        commandLine.Append(Quote(spec.FileName));
-        foreach (var argument in spec.Arguments) commandLine.Append(' ').Append(Quote(argument));
+        commandLine.Append(QuoteArgument(spec.FileName));
+        foreach (var argument in spec.Arguments) commandLine.Append(' ').Append(QuoteArgument(argument));
 
         // Environment blocks are sorted case-insensitively and double-NUL terminated.
         var block = new StringBuilder();
@@ -40,36 +40,36 @@ internal static class WindowsSuspendedProcess
         var environment = Marshal.StringToHGlobalUni(block.ToString());
         try
         {
-            var startup = new WindowsJobObject.Native.STARTUPINFO { lpTitle = $"Qlarissa {spec.Name}" };
+            var startup = new NativeProcessMethods.STARTUPINFO { lpTitle = $"Qlarissa {spec.Name}" };
             // Atomic: the child is created inside the job (PROC_THREAD_ATTRIBUTE_JOB_LIST), so there is no unowned moment at all.
             // Fallback: create suspended and assign before resuming.
-            var flags = WindowsJobObject.Native.CREATE_UNICODE_ENVIRONMENT | (atomic ? WindowsJobObject.Native.EXTENDED_STARTUPINFO_PRESENT : WindowsJobObject.Native.CREATE_SUSPENDED);
+            var flags = NativeProcessMethods.CREATE_UNICODE_ENVIRONMENT | (atomic ? NativeProcessMethods.EXTENDED_STARTUPINFO_PRESENT : NativeProcessMethods.CREATE_SUSPENDED);
             if (newConsole)
             {
-                flags |= WindowsJobObject.Native.CREATE_NEW_CONSOLE;
+                flags |= NativeProcessMethods.CREATE_NEW_CONSOLE;
             }
             else
             {
-                flags |= WindowsJobObject.Native.CREATE_NO_WINDOW;
+                flags |= NativeProcessMethods.CREATE_NO_WINDOW;
                 CreateInheritablePipe(out outRead, out outWrite);
                 CreateInheritablePipe(out errRead, out errWrite);
-                startup.dwFlags = WindowsJobObject.Native.STARTF_USESTDHANDLES;
+                startup.dwFlags = NativeProcessMethods.STARTF_USESTDHANDLES;
                 startup.hStdOutput = outWrite.DangerousGetHandle();
                 startup.hStdError = errWrite.DangerousGetHandle();
             }
-            WindowsJobObject.Native.PROCESS_INFORMATION info;
+            NativeProcessMethods.PROCESS_INFORMATION info;
             bool started;
             if (atomic)
             {
-                var extended = new WindowsJobObject.Native.STARTUPINFOEX { StartupInfo = startup, lpAttributeList = attributeList };
+                var extended = new NativeProcessMethods.STARTUPINFOEX { StartupInfo = startup, lpAttributeList = attributeList };
                 extended.StartupInfo.cb = Marshal.SizeOf(extended);
-                started = WindowsJobObject.Native.CreateProcessExW(spec.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, !newConsole, flags,
+                started = NativeProcessMethods.CreateProcessExW(spec.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, !newConsole, flags,
                     environment, spec.WorkingDirectory, ref extended, out info);
             }
             else
             {
                 startup.cb = Marshal.SizeOf(startup);
-                started = WindowsJobObject.Native.CreateProcessW(spec.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, !newConsole, flags,
+                started = NativeProcessMethods.CreateProcessW(spec.FileName, commandLine, IntPtr.Zero, IntPtr.Zero, !newConsole, flags,
                     environment, spec.WorkingDirectory, ref startup, out info);
             }
             if (!started)
@@ -85,7 +85,7 @@ internal static class WindowsSuspendedProcess
                     {
                         using var handle = new SafeFileHandle(info.hProcess, ownsHandle: false);
                         job.Assign(handle);
-                        if (WindowsJobObject.Native.ResumeThread(info.hThread) == uint.MaxValue)
+                        if (NativeProcessMethods.ResumeThread(info.hThread) == uint.MaxValue)
                             throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread failed.");
                     }
                 }
@@ -106,13 +106,13 @@ internal static class WindowsSuspendedProcess
             }
             catch
             {
-                WindowsJobObject.Native.TerminateProcess(info.hProcess, 1);
+                NativeProcessMethods.TerminateProcess(info.hProcess, 1);
                 throw;
             }
             finally
             {
-                WindowsJobObject.Native.CloseHandle(info.hThread);
-                WindowsJobObject.Native.CloseHandle(info.hProcess);
+                NativeProcessMethods.CloseHandle(info.hThread);
+                NativeProcessMethods.CloseHandle(info.hProcess);
             }
         }
         finally
@@ -120,7 +120,7 @@ internal static class WindowsSuspendedProcess
             Marshal.FreeHGlobal(environment);
             if (attributeList != IntPtr.Zero)
             {
-                WindowsJobObject.Native.DeleteProcThreadAttributeList(attributeList);
+                NativeProcessMethods.DeleteProcThreadAttributeList(attributeList);
                 Marshal.FreeHGlobal(attributeList);
                 Marshal.FreeHGlobal(jobValue);
             }
@@ -136,19 +136,19 @@ internal static class WindowsSuspendedProcess
     {
         attributeList = jobValue = IntPtr.Zero;
         var size = IntPtr.Zero;
-        WindowsJobObject.Native.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+        NativeProcessMethods.InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
         if (size == IntPtr.Zero) return false;
         var list = Marshal.AllocHGlobal(size);
-        if (!WindowsJobObject.Native.InitializeProcThreadAttributeList(list, 1, 0, ref size))
+        if (!NativeProcessMethods.InitializeProcThreadAttributeList(list, 1, 0, ref size))
         {
             Marshal.FreeHGlobal(list);
             return false;
         }
         var value = Marshal.AllocHGlobal(IntPtr.Size);
         Marshal.WriteIntPtr(value, job.DangerousHandle);
-        if (!WindowsJobObject.Native.UpdateProcThreadAttribute(list, 0, WindowsJobObject.Native.PROC_THREAD_ATTRIBUTE_JOB_LIST, value, nint.Size, IntPtr.Zero, IntPtr.Zero))
+        if (!NativeProcessMethods.UpdateProcThreadAttribute(list, 0, NativeProcessMethods.PROC_THREAD_ATTRIBUTE_JOB_LIST, value, nint.Size, IntPtr.Zero, IntPtr.Zero))
         {
-            WindowsJobObject.Native.DeleteProcThreadAttributeList(list);
+            NativeProcessMethods.DeleteProcThreadAttributeList(list);
             Marshal.FreeHGlobal(list);
             Marshal.FreeHGlobal(value);
             return false;
@@ -159,15 +159,15 @@ internal static class WindowsSuspendedProcess
     }
     private static void CreateInheritablePipe(out SafeFileHandle read, out SafeFileHandle write)
     {
-        var attributes = new WindowsJobObject.Native.SECURITY_ATTRIBUTES
+        var attributes = new NativeProcessMethods.SECURITY_ATTRIBUTES
         {
-            nLength = Marshal.SizeOf<WindowsJobObject.Native.SECURITY_ATTRIBUTES>(),
+            nLength = Marshal.SizeOf<NativeProcessMethods.SECURITY_ATTRIBUTES>(),
             bInheritHandle = true
         };
-        if (!WindowsJobObject.Native.CreatePipe(out read, out write, ref attributes, 0))
+        if (!NativeProcessMethods.CreatePipe(out read, out write, ref attributes, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "CreatePipe failed.");
         // Only the child's end may be inherited.
-        if (!WindowsJobObject.Native.SetHandleInformation(read, WindowsJobObject.Native.HANDLE_FLAG_INHERIT, 0))
+        if (!NativeProcessMethods.SetHandleInformation(read, NativeProcessMethods.HANDLE_FLAG_INHERIT, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "SetHandleInformation failed.");
     }
 
@@ -186,6 +186,25 @@ internal static class WindowsSuspendedProcess
             }
         });
 
-    private static string Quote(string value) =>
-        value.Length > 0 && value.IndexOfAny([' ', '\t', '"']) < 0 ? value : "\"" + value.Replace("\"", "\\\"") + "\"";
+    /// <summary>
+    /// Returns the argument as it is written into the CreateProcess command line. An argument that is empty or contains a space,
+    /// tab or double quote is wrapped in double quotes, and each double quote inside it is escaped with a backslash.
+    /// Backslashes are copied unchanged.
+    /// </summary>
+    internal static string QuoteArgument(string value)
+    {
+        if (!NeedsQuoting(value))
+            return value;
+
+        var escapedValue = value.Replace("\"", "\\\"");
+        return "\"" + escapedValue + "\"";
+    }
+
+    private static bool NeedsQuoting(string value)
+    {
+        if (value.Length == 0)
+            return true;
+
+        return value.IndexOfAny([' ', '\t', '"']) >= 0;
+    }
 }
