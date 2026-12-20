@@ -3,6 +3,7 @@ using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
 using Qlarissa.Domain.Securities;
+using Qlarissa.Domain.Securities.Base;
 using Qlarissa.Domain.Securities.MarketData;
 using Qlarissa.Domain.Settings;
 using Qlarissa.Domain.Settings.Graph;
@@ -84,7 +85,7 @@ public class SecurityManagerTests
 
         Assert.True(result.IsFailed);
         Assert.True(result.HasError<Updates.NoNewHistoryError>());
-        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Never);
+        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Never);
     }
 
     [Theory]
@@ -94,12 +95,12 @@ public class SecurityManagerTests
     {
         var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
         client.Setup(c => c.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 11), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Stock { Symbol = "TEST", PriceHistory = dates.Select(d => new Qlarissa.Domain.Securities.MarketData.DailyPrice { Date = DateOnly.Parse(d) }).ToList() });
+            .ReturnsAsync(new Stock { Symbol = "TEST", PriceHistory = dates.Select(d => new DailyPrice { Date = DateOnly.Parse(d) }).ToList() });
 
         var result = await manager.UpdateSecurityAsync(1, new Updates.OutboxProgress(5), CancellationToken.None);
 
         Assert.True(result.HasError<Updates.NoNewHistoryError>());
-        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Never);
+        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Never);
         repo.Verify(r => r.GetSecurityFromCacheAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -108,10 +109,10 @@ public class SecurityManagerTests
     {
         var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
         client.Setup(c => c.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 11), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [new Qlarissa.Domain.Securities.MarketData.Split { Date = new DateOnly(2025, 1, 12) }], PriceHistory = new[] { "2025-01-09", "2025-01-10", "2025-01-11", "2025-01-12" }.Select(d => new Qlarissa.Domain.Securities.MarketData.DailyPrice { Date = DateOnly.Parse(d) }).ToList() });
-        Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase? written = null;
-        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()))
-            .Callback((Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase s, CancellationToken _, Updates.OutboxProgress? _) => written = s)
+            .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [new Split { Date = new DateOnly(2025, 1, 12) }], PriceHistory = new[] { "2025-01-09", "2025-01-10", "2025-01-11", "2025-01-12" }.Select(d => new DailyPrice { Date = DateOnly.Parse(d) }).ToList() });
+        PubliclyTradedSecurityBase? written = null;
+        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()))
+            .Callback((PubliclyTradedSecurityBase s, CancellationToken _, Updates.OutboxProgress? _) => written = s)
             .ReturnsAsync(FluentResults.Result.Ok());
 
         var result = await manager.UpdateSecurityAsync(1, null, CancellationToken.None);
@@ -125,25 +126,25 @@ public class SecurityManagerTests
     public async Task UpdateSecurityAsync_SplitOnlyHistory_ReachesTheRepository_WhileOldSplitsAreRejected()
     {
         var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
-        var split = (int day) => new Qlarissa.Domain.Securities.MarketData.Split { Date = new DateOnly(2025, 1, day), SplitRatio = 2 };
+        var split = (int day) => new Split { Date = new DateOnly(2025, 1, day), SplitRatio = 2 };
         client.SetupSequence(c => c.GetSecurityWithHistoryFromDateAsync("TEST", new DateOnly(2025, 1, 11), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [split(11)], PriceHistory = [] })
             .ReturnsAsync(new Stock { Symbol = "TEST", Splits = [split(10)], PriceHistory = [] });
-        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()))
+        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()))
             .ReturnsAsync(FluentResults.Result.Ok());
 
         Assert.True((await manager.UpdateSecurityAsync(1, null, CancellationToken.None)).IsSuccess);
         Assert.True((await manager.UpdateSecurityAsync(1, null, CancellationToken.None)).HasError<Updates.NoNewHistoryError>());
 
-        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Once);
+        repo.Verify(r => r.UpdateSecurityAsync(It.IsAny<PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), It.IsAny<Updates.OutboxProgress?>()), Times.Once);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task UpdateSecurityAsync_InvalidLastDate_FailsWithoutCallingUpstream(bool max)
+    public async Task UpdateSecurityAsync_InvalidLastDate_FailsWithoutCallingUpstream(bool useMaxDate)
     {
-        var (_, client, _, manager) = UpdateSetup(max ? DateOnly.MaxValue : default);
+        var (_, client, _, manager) = UpdateSetup(useMaxDate ? DateOnly.MaxValue : default);
 
         var result = await manager.UpdateSecurityAsync(1, null, CancellationToken.None);
 
@@ -204,24 +205,24 @@ public class SecurityManagerTests
     public async Task UpdateSecurityAsync_SameSecurityIsSerialized_AndProgressIsForwarded()
     {
         var (repo, client, _, manager) = UpdateSetup(new DateOnly(2025, 1, 10));
-        var running = 0;
-        var max = 0;
+        var runningUpdates = 0;
+        var maxConcurrentUpdates = 0;
         var progress = new Updates.OutboxProgress(9);
         client.Setup(c => c.GetSecurityWithHistoryFromDateAsync(It.IsAny<string>(), It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Stock { Symbol = "TEST", PriceHistory = [new DailyPrice { Date = new DateOnly(2025, 1, 11) }] });
-        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<Qlarissa.Domain.Securities.Base.PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), progress))
+        repo.Setup(r => r.UpdateSecurityAsync(It.IsAny<PubliclyTradedSecurityBase>(), It.IsAny<CancellationToken>(), progress))
             .Returns(async () =>
             {
-                max = Math.Max(max, Interlocked.Increment(ref running));
+                maxConcurrentUpdates = Math.Max(maxConcurrentUpdates, Interlocked.Increment(ref runningUpdates));
                 await Task.Delay(30);
-                Interlocked.Decrement(ref running);
+                Interlocked.Decrement(ref runningUpdates);
                 return FluentResults.Result.Ok();
             });
 
         var results = await Task.WhenAll(manager.UpdateSecurityAsync(1, progress, CancellationToken.None), manager.UpdateSecurityAsync(1, progress, CancellationToken.None));
 
         Assert.All(results, r => Assert.True(r.IsSuccess));
-        Assert.Equal(1, max);
+        Assert.Equal(1, maxConcurrentUpdates);
     }
 
     internal static SecurityManager CreateManager(

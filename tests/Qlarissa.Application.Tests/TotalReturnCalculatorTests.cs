@@ -1,6 +1,5 @@
 using Moq;
 using Qlarissa.Application.Interfaces;
-using Qlarissa.Application.Interfaces.ExternalAPI;
 using Qlarissa.Application.Repositories;
 using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
@@ -16,27 +15,28 @@ public class TotalReturnCalculatorTests
 
     private static DividendPayout Payout(int day, double amount) => new() { PayoutDate = new DateOnly(2025, 1, day), PayoutAmount = amount };
 
-    private static DateOnly D(int day) => new(2025, 1, day);
+    private static DateOnly January2025(int day) => new(2025, 1, day);
 
     private static Stock StockOf(DailyPrice[] prices, DividendPayout[] payouts) => new() { Symbol = "S", PriceHistory = prices, DividendPayouts = payouts };
 
-    // The previous filter-first semantics: filter prices to the bounds, ignore payouts on or before the first included date, normalize to base.
-    private static List<(DateOnly Date, double Value, double Average)> Reference(DailyPrice[] prices, DividendPayout[] payouts, double baseValue, DateOnly? start, DateOnly? end)
+    // Independent reference implementation of the previous filter-first semantics: filter prices to the bounds,
+    // ignore payouts on or before the first included date, then reinvest payouts and normalize to the base value.
+    private static List<(DateOnly Date, double Value, double Average)> FilterFirstReference(DailyPrice[] prices, DividendPayout[] payouts, double baseValue, DateOnly? start, DateOnly? end)
     {
         var included = prices.Where(p => (start is null || p.Date >= start) && (end is null || p.Date <= end)).ToArray();
         var result = new List<(DateOnly, double, double)>();
         if (included.Length == 0)
             return result;
 
-        var pending = payouts.Where(p => p.PayoutDate > included[0].Date).OrderBy(p => p.PayoutDate).ToArray();
+        var payoutsAfterFirstPoint = payouts.Where(p => p.PayoutDate > included[0].Date).OrderBy(p => p.PayoutDate).ToArray();
         var units = baseValue / included[0].Average;
-        var next = 0;
+        var nextPayoutIndex = 0;
         foreach (var price in included)
         {
-            var perUnit = 0.0;
-            while (next < pending.Length && pending[next].PayoutDate <= price.Date)
-                perUnit += pending[next++].PayoutAmount;
-            units += units * perUnit / price.Average;
+            var payoutPerUnit = 0.0;
+            while (nextPayoutIndex < payoutsAfterFirstPoint.Length && payoutsAfterFirstPoint[nextPayoutIndex].PayoutDate <= price.Date)
+                payoutPerUnit += payoutsAfterFirstPoint[nextPayoutIndex++].PayoutAmount;
+            units += units * payoutPerUnit / price.Average;
             result.Add((price.Date, result.Count == 0 ? baseValue : units * price.Average, price.Average));
         }
 
@@ -99,10 +99,10 @@ public class TotalReturnCalculatorTests
     {
         var stock = StockOf([Price(1, 50), Price(2, 50), Price(3, 55)], [Payout(2, 2)]);
 
-        Assert.Equal([100, 110], CachedThenScaled(stock, 100, D(2), null).Select(p => p.Value).ToArray(), new DoubleComparer());
+        Assert.Equal([100, 110], CachedThenScaled(stock, 100, January2025(2), null).Select(p => p.Value).ToArray(), new DoubleComparer());
         Assert.Equal([50, 52, 57.2], CachedThenScaled(stock, 50, null, null).Select(p => p.Value).ToArray(), new DoubleComparer());
-        Assert.Empty(CachedThenScaled(stock, 100, D(10), null));
-        Assert.Equal([100], CachedThenScaled(stock, 100, null, D(1)).Select(p => p.Value).ToArray());
+        Assert.Empty(CachedThenScaled(stock, 100, January2025(10), null));
+        Assert.Equal([100], CachedThenScaled(stock, 100, null, January2025(1)).Select(p => p.Value).ToArray());
     }
 
     [Theory]
@@ -121,7 +121,7 @@ public class TotalReturnCalculatorTests
         var cached = TotalReturnCalculator.CalculateWithBase100(StockOf([Price(1, 50), Price(2, 55)], []));
         var before = cached.Select(p => p.Value).ToArray();
 
-        var scaled = TotalReturnCalculator.FilterAndScale(cached, new SecurityGraphSettings { TotalReturnBaseValue = 7, Bounds = new Bounds { StartDate = D(2) } });
+        var scaled = TotalReturnCalculator.FilterAndScale(cached, new SecurityGraphSettings { TotalReturnBaseValue = 7, Bounds = new Bounds { StartDate = January2025(2) } });
 
         Assert.Equal(before, cached.Select(p => p.Value).ToArray());
         Assert.All(scaled, point => Assert.DoesNotContain(point, cached));
@@ -129,8 +129,8 @@ public class TotalReturnCalculatorTests
 
     public static IEnumerable<object?[]> BoundCases()
     {
-        DateOnly?[] starts = [null, D(1), D(2), D(3), D(4), D(7)];
-        DateOnly?[] ends = [null, D(1), D(3), D(4), D(8)];
+        DateOnly?[] starts = [null, January2025(1), January2025(2), January2025(3), January2025(4), January2025(7)];
+        DateOnly?[] ends = [null, January2025(1), January2025(3), January2025(4), January2025(8)];
         foreach (var start in starts)
             foreach (var end in ends)
                 foreach (var baseValue in new[] { 100.0, 0.5, 2500.0 })
@@ -144,7 +144,7 @@ public class TotalReturnCalculatorTests
         // Payouts: on the first overall date, between price dates, at selected boundaries, multiple on one point, and after the last point.
         DailyPrice[] prices = [Price(1, 10), Price(2, 12), Price(4, 9), Price(5, 15), Price(7, 11), Price(8, 13)];
         DividendPayout[] payouts = [Payout(1, 1), Payout(2, 0.5), Payout(3, 0.7), Payout(3, 0.3), Payout(4, 0.4), Payout(6, 0.9), Payout(9, 3)];
-        var expected = Reference(prices, payouts, baseValue, start, end);
+        var expected = FilterFirstReference(prices, payouts, baseValue, start, end);
 
         foreach (var security in new PubliclyTradedSecurityBase[]
                  {
@@ -165,7 +165,7 @@ public class TotalReturnCalculatorTests
     {
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityAsTotalReturnFromCacheAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(cached);
-        return (new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), Mock.Of<Qlarissa.Application.Updates.INetworkConnectivityMonitor>()), repository);
+        return (SecurityManagerTests.CreateManager(repository.Object), repository);
     }
 
     private static PubliclyTradedSecurityBase CachedTotalReturn(Stock stock)
@@ -182,7 +182,7 @@ public class TotalReturnCalculatorTests
         var cachedValues = cached.PriceHistoryAsTotalReturns.Select(p => p.Value).ToArray();
         var (manager, repository) = CreateManager(cached);
 
-        var fromSecond = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, Bounds = new Bounds { StartDate = D(2) } }, CancellationToken.None)).Value;
+        var fromSecond = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, Bounds = new Bounds { StartDate = January2025(2) } }, CancellationToken.None)).Value;
         var otherBase = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, TotalReturnBaseValue = 1 }, CancellationToken.None)).Value;
 
         Assert.Empty(fromSecond.PriceHistory);
@@ -200,9 +200,9 @@ public class TotalReturnCalculatorTests
     {
         var (manager, _) = CreateManager(CachedTotalReturn(new Stock { PriceHistory = [Price(1, 4), Price(2, 6)] }));
 
-        foreach (var bad in new[] { 0, -5, double.NaN, double.PositiveInfinity })
+        foreach (var invalidBaseValue in new[] { 0, -5, double.NaN, double.PositiveInfinity })
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-                manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, TotalReturnBaseValue = bad }, CancellationToken.None));
+                manager.GetSecurityAsync(1, new SecurityGraphSettings { AsTotalReturn = true, TotalReturnBaseValue = invalidBaseValue }, CancellationToken.None));
 
         Assert.True((await manager.GetSecurityAsync(2, new SecurityGraphSettings { AsTotalReturn = true }, CancellationToken.None)).HasError<NotFoundError>());
     }
@@ -213,10 +213,10 @@ public class TotalReturnCalculatorTests
         var stock = new Stock { PriceHistory = [Price(1, 4), Price(2, 6), Price(3, 8)] };
         var repository = new Mock<ISecurityRepository>();
         repository.Setup(repo => repo.GetSecurityFromCacheAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(stock);
-        var manager = new SecurityManager(repository.Object, Mock.Of<ICurrencyRepository>(), Mock.Of<IMarketDataClient>(), Mock.Of<ILivePriceService>(), new Qlarissa.Application.Updates.SecurityUpdateLock(), Mock.Of<Qlarissa.Application.Updates.INetworkConnectivityMonitor>());
+        var manager = SecurityManagerTests.CreateManager(repository.Object);
 
         Assert.Same(stock, (await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds() }, CancellationToken.None)).Value);
-        var bounded = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds { EndDate = D(2) } }, CancellationToken.None)).Value;
+        var bounded = (await manager.GetSecurityAsync(1, new SecurityGraphSettings { Bounds = new Bounds { EndDate = January2025(2) } }, CancellationToken.None)).Value;
 
         Assert.Equal([1, 2], bounded.PriceHistory.Select(p => p.Date.Day));
         Assert.Empty(bounded.PriceHistoryAsTotalReturns);

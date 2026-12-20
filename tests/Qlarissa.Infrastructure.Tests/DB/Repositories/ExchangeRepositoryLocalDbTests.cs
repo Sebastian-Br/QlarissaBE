@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -10,49 +9,9 @@ using Qlarissa.Infrastructure.DB.Repositories;
 
 namespace Qlarissa.Infrastructure.Tests.DB.Repositories;
 
-/// <summary>
-/// Runs against a throw-away LocalDB database (created and dropped per test class instance); never touches configured databases.
-/// Tests return early when LocalDB is unavailable.
-/// </summary>
-public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
+/// <summary>Runs against a throw-away LocalDB database per test (see <see cref="LocalDbTestBase"/>).</summary>
+public sealed class ExchangeRepositoryLocalDbTests : LocalDbTestBase
 {
-    private const string Server = "(localdb)\\MSSQLLocalDB";
-    private readonly string _database = "QlarissaTest_" + Guid.NewGuid().ToString("N");
-    private bool _available;
-
-    private string ConnectionString => $"Server={Server};Database={_database};Integrated Security=true;TrustServerCertificate=true;Encrypt=false;Connect Timeout=10";
-
-    public async Task InitializeAsync()
-    {
-        try
-        {
-            await using var master = new SqlConnection($"Server={Server};Database=master;Integrated Security=true;TrustServerCertificate=true;Encrypt=false;Connect Timeout=10");
-            await master.OpenAsync();
-            await using var cmd = master.CreateCommand();
-            cmd.CommandText = $"CREATE DATABASE [{_database}]";
-            await cmd.ExecuteNonQueryAsync();
-            _available = true;
-        }
-        catch (Exception)
-        {
-            _available = false;
-        }
-    }
-
-    public async Task DisposeAsync()
-    {
-        if (!_available) return;
-        SqlConnection.ClearAllPools();
-        await using var master = new SqlConnection($"Server={Server};Database=master;Integrated Security=true;TrustServerCertificate=true;Encrypt=false");
-        await master.OpenAsync();
-        await using var cmd = master.CreateCommand();
-        cmd.CommandText = $"ALTER DATABASE [{_database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_database}]";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    private ApplicationDbContext NewContext() =>
-        new(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(ConnectionString).Options);
-
     private async Task SeedExchangesAsync(params string[] shortNames)
     {
         await using var ctx = NewContext();
@@ -78,7 +37,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task Record_UnknownExchange_IsRejectedAndNothingIsStored()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await SeedExchangesAsync("NMS");
 
         Assert.Equal(RecordObservationOutcome.UnknownExchange, await RecordAsync("XXX", MarketState.Regular, 0));
@@ -89,7 +48,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task Record_DuplicateStateIsUnchanged_OlderObservationIsStale_NewestFirstOrdering()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await SeedExchangesAsync("NMS");
 
         Assert.Equal(RecordObservationOutcome.Recorded, await RecordAsync("NMS", MarketState.Pre, 0));
@@ -106,7 +65,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task Record_RetainsOnlyNewestPerExchange_AndIsolatesExchanges()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await SeedExchangesAsync("NMS", "LSE");
 
         var states = new[] { MarketState.Pre, MarketState.Regular };
@@ -122,7 +81,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task Record_ConcurrentDuplicateObservations_StoreExactlyOne()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await SeedExchangesAsync("NMS");
 
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => RecordAsync("NMS", MarketState.Regular, 0)));
@@ -135,7 +94,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task Record_ConcurrentDistinctObservations_NeverExceedCap()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await SeedExchangesAsync("NMS");
 
         // Alternating states at increasing times, submitted concurrently: whichever order they serialize in, the cap holds.
@@ -150,7 +109,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task Migration_PreservesLegacyExchangeValuesExactlyAndRestoresThemOnDowngrade()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
 
         await using (var ctx = NewContext())
         {
@@ -200,7 +159,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     public async Task Migration_FailsWithActionableErrorAndRollsBackUnchanged_ForUnsupportedLegacyData(
         string scenario, string? shortA, string? nameA, string? shortB, string? nameB, string expectedMessage)
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         _ = scenario;
 
         var rows = new List<(string, string?, string?)> { ("A", shortA, nameA) };
@@ -235,7 +194,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task DeletingAnExchangeWithSecurities_IsRestricted_AndKeepsTheSecurities()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await using (var ctx = NewContext())
         {
             await ctx.GetService<IMigrator>().MigrateAsync(PreviousMigration);
@@ -253,7 +212,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task ConcurrentGetOrCreateOfTheSameExchange_ConvergesOnASingleRow()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await using (var ctx = NewContext()) await ctx.Database.MigrateAsync();
 
         var method = typeof(SecurityRepository).GetMethod("GetOrUpdateExchangeAsync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -278,7 +237,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task ModelHasNoPendingChanges_AndPlainMigrateSucceedsWithoutSuppression()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await using var ctx = NewContext();
         Assert.False(ctx.GetService<IMigrationsAssembly>().ModelSnapshot is null);
         await ctx.Database.MigrateAsync();
@@ -290,7 +249,7 @@ public sealed class ExchangeRepositoryLocalDbTests : IAsyncLifetime
     [InlineData("DividendPayout", "duplicate DividendPayout rows")]
     public async Task UniqueIndexMigration_FailsOnDuplicates_WithoutDeletingAnything(string table, string expected)
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         const string exchangeMigration = "20261205200113_AddExchangesAndMarketStateHistory";
 
         await using (var ctx = NewContext())

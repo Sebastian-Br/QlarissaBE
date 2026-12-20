@@ -29,6 +29,30 @@ public class AutomaticUpdateOrchestrationTests
 {
     private static readonly AutomaticSecurityUpdateOptions Options = new() { BatchSize = 2 };
 
+    /// <summary>How long a test waits before asserting that something did not happen.</summary>
+    private static readonly TimeSpan TimeToShowThatNothingElseHappens = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>Polls every 10 ms until the condition holds, failing after 3 seconds.</summary>
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 300 && !condition(); i++)
+            await Task.Delay(10);
+        Assert.True(condition());
+    }
+
+    /// <summary>
+    /// Lets the code under test run for 10 ms, then moves the fake clock 30 seconds forward (past any retry backoff),
+    /// until the task completes or <paramref name="maxSteps"/> steps were taken. The caller awaits the task afterwards.
+    /// </summary>
+    private static async Task AdvanceTimeUntilCompletedAsync(Task task, FakeTimeProvider time, int maxSteps)
+    {
+        for (var i = 0; i < maxSteps && !task.IsCompleted; i++)
+        {
+            await Task.Delay(10);
+            time.Advance(TimeSpan.FromSeconds(30));
+        }
+    }
+
     private static (FakeScopeFactory scopes, Mock<INetworkConnectivityMonitor> net, AutomaticSecurityUpdateRunner runner, FakeTimeProvider time) Create()
     {
         var scopes = new FakeScopeFactory();
@@ -70,11 +94,7 @@ public class AutomaticUpdateOrchestrationTests
             .ReturnsAsync(Result.Ok());
 
         var task = runner.UpdateAsync(1, null, default);
-        for (var i = 0; i < 20 && !task.IsCompleted; i++)
-        {
-            await Task.Delay(10);
-            time.Advance(TimeSpan.FromSeconds(30));
-        }
+        await AdvanceTimeUntilCompletedAsync(task, time, maxSteps: 20);
 
         Assert.Equal(SecurityUpdateOutcome.Updated, await task.WaitAsync(TimeSpan.FromSeconds(5)));
         scopes.Manager.Verify(m => m.UpdateSecurityAsync(1, null, It.IsAny<CancellationToken>()), Times.Exactly(3));
@@ -132,7 +152,7 @@ public class AutomaticUpdateOrchestrationTests
         var automatic2 = runner.UpdateAsync(2, null, default); // another security
 
         Assert.Equal(SecurityUpdateOutcome.NoNewHistory, await automatic2.WaitAsync(TimeSpan.FromSeconds(5)));
-        await Task.Delay(100);
+        await Task.Delay(TimeToShowThatNothingElseHappens);
         Assert.False(automatic1.IsCompleted);
         lock (inside) Assert.Equal(1, inside[1]);
 
@@ -199,11 +219,7 @@ public class AutomaticUpdateOrchestrationTests
         await WaitUntilAsync(() => calls.Count(c => c == 11) >= 1);
         scopes.Outbox.Verify(o => o.CompleteAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.DoesNotContain(12, calls);
-        for (var i = 0; i < 100 && !task.IsCompleted; i++)
-        {
-            await Task.Delay(10);
-            time.Advance(TimeSpan.FromSeconds(30));
-        }
+        await AdvanceTimeUntilCompletedAsync(task, time, maxSteps: 100);
 
         Assert.Equal(1, await task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal([10, 11, 11, 11, 12], calls);
@@ -263,12 +279,6 @@ public class AutomaticUpdateOrchestrationTests
 
         logger.Verify(l => l.Log(Microsoft.Extensions.Logging.LogLevel.Error, It.IsAny<Microsoft.Extensions.Logging.EventId>(), It.IsAny<It.IsAnyType>(),
             It.Is<Exception>(e => e is InvalidOperationException), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
-    }
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        for (var i = 0; i < 300 && !condition(); i++)
-            await Task.Delay(10);
-        Assert.True(condition());
     }
     [Fact]
     public async Task Outbox_CancellationLeavesRecordPending()
@@ -362,26 +372,19 @@ public class AutomaticUpdateOrchestrationTests
         using var cts = new CancellationTokenSource();
 
         var run = updater.RunAsync(cts.Token);
-        await WaitFor(() => evaluations.Count == 1);
+        await WaitUntilAsync(() => evaluations.Count == 1);
         Assert.Equal(time.GetUtcNow(), evaluations[0]); // immediate, despite the failure the loop continues
 
         time.Advance(TimeSpan.FromMinutes(5)); // 10:05 slot
-        await WaitFor(() => evaluations.Count == 2);
+        await WaitUntilAsync(() => evaluations.Count == 2);
 
         // Jump past two slots at once (11:05 and 12:05 are missed): only one evaluation happens.
         time.Advance(TimeSpan.FromHours(2));
-        await WaitFor(() => evaluations.Count == 3);
-        await Task.Delay(100);
+        await WaitUntilAsync(() => evaluations.Count == 3);
+        await Task.Delay(TimeToShowThatNothingElseHappens);
         Assert.Equal(3, evaluations.Count);
 
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
-    }
-
-    private static async Task WaitFor(Func<bool> condition)
-    {
-        for (var i = 0; i < 200 && !condition(); i++)
-            await Task.Delay(10);
-        Assert.True(condition());
     }
 }

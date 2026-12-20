@@ -95,16 +95,7 @@ public class SecurityMappersTests
         Assert.Equal(domainEntity.PriceLastUpdatedTime, dbEntity.PriceLastUpdatedTime);
         Assert.Equal(domainEntity.PriceHistory.Last().Date, dbEntity.PriceHistoryLastDataPointDate);
 
-        for(int i = 0; i < domainEntity.PriceHistory.Count; i++)
-        {
-            Assert.Equal(domainEntity.PriceHistory[i].Low, dbEntity.PriceHistory.ElementAt(i).Low);
-            Assert.Equal(domainEntity.PriceHistory[i].High, dbEntity.PriceHistory.ElementAt(i).High);
-            Assert.Equal(domainEntity.PriceHistory[i].Open, dbEntity.PriceHistory.ElementAt(i).Open);
-            Assert.Equal(domainEntity.PriceHistory[i].Close, dbEntity.PriceHistory.ElementAt(i).Close);
-            Assert.Equal(domainEntity.PriceHistory[i].Average, dbEntity.PriceHistory.ElementAt(i).Average);
-            Assert.Equal(domainEntity.PriceHistory[i].Date, dbEntity.PriceHistory.ElementAt(i).Date);
-            Assert.Equal(domainEntity.Id, dbEntity.PriceHistory.ElementAt(i).SecurityId);
-        }
+        AssertSamePriceRows(domainEntity.PriceHistory, dbEntity.PriceHistory, domainEntity.Id);
     }
 
     [Fact]
@@ -131,16 +122,7 @@ public class SecurityMappersTests
         Assert.Equal(dbEntity.PriceLastUpdatedTime, domainEntity.PriceLastUpdatedTime);
         Assert.Equal(dbEntity.PriceHistoryLastDataPointDate, domainEntity.PriceHistoryLastDataPointDate);
 
-        for (int i = 0; i < dbEntity.PriceHistory.Count; i++)
-        {
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Low, domainEntity.PriceHistory[i].Low);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).High, domainEntity.PriceHistory[i].High);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Open, domainEntity.PriceHistory[i].Open);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Close, domainEntity.PriceHistory[i].Close);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Average, domainEntity.PriceHistory[i].Average);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Date, domainEntity.PriceHistory[i].Date);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).SecurityId, domainEntity.Id);
-        }
+        AssertSamePriceRows(domainEntity.PriceHistory, dbEntity.PriceHistory, domainEntity.Id);
     }
 
     [Fact]
@@ -200,24 +182,9 @@ public class SecurityMappersTests
         Assert.Equal(domainEntity.PriceLastUpdatedTime, dbEntity.PriceLastUpdatedTime);
         Assert.Equal(domainEntity.PriceHistory.Last().Date, dbEntity.PriceHistoryLastDataPointDate);
 
-        for (int i = 0; i < domainEntity.PriceHistory.Count; i++)
-        {
-            Assert.Equal(domainEntity.PriceHistory[i].Low, dbEntity.PriceHistory.ElementAt(i).Low);
-            Assert.Equal(domainEntity.PriceHistory[i].High, dbEntity.PriceHistory.ElementAt(i).High);
-            Assert.Equal(domainEntity.PriceHistory[i].Open, dbEntity.PriceHistory.ElementAt(i).Open);
-            Assert.Equal(domainEntity.PriceHistory[i].Close, dbEntity.PriceHistory.ElementAt(i).Close);
-            Assert.Equal(domainEntity.PriceHistory[i].Average, dbEntity.PriceHistory.ElementAt(i).Average);
-            Assert.Equal(domainEntity.PriceHistory[i].Date, dbEntity.PriceHistory.ElementAt(i).Date);
-            Assert.Equal(domainEntity.Id, dbEntity.PriceHistory.ElementAt(i).SecurityId);
-        }
+        AssertSamePriceRows(domainEntity.PriceHistory, dbEntity.PriceHistory, domainEntity.Id);
 
-        for (int i = 0; i < domainEntity.DistributionEvents.Count; i++)
-        {
-            Assert.Equal(domainEntity.DistributionEvents[i].Id, dbEntity.DividendPayouts.ElementAt(i).Id);
-            Assert.Equal(domainEntity.DistributionEvents[i].PayoutAmount, dbEntity.DividendPayouts.ElementAt(i).PayoutAmount);
-            Assert.Equal(domainEntity.DistributionEvents[i].PayoutDate, dbEntity.DividendPayouts.ElementAt(i).PayoutDate);
-            Assert.Equal(domainEntity.Id, dbEntity.DividendPayouts.ElementAt(i).SecurityId);
-        }
+        AssertSamePayouts(domainEntity.DistributionEvents, dbEntity.DividendPayouts, domainEntity.Id);
 
         Assert.NotEmpty(dbEntity.Splits);
         Assert.Equal(domainEntity.Splits.First().Id, dbEntity.Splits.First().Id);
@@ -258,24 +225,9 @@ public class SecurityMappersTests
         Assert.Equal(dbEntity.PriceLastUpdatedTime, domainEntity.PriceLastUpdatedTime);
         Assert.Equal(dbEntity.PriceHistoryLastDataPointDate, domainEntity.PriceHistoryLastDataPointDate);
 
-        for (int i = 0; i < dbEntity.PriceHistory.Count; i++)
-        {
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Low, domainEntity.PriceHistory[i].Low);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).High, domainEntity.PriceHistory[i].High);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Open, domainEntity.PriceHistory[i].Open);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Close, domainEntity.PriceHistory[i].Close);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Average, domainEntity.PriceHistory[i].Average);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Date, domainEntity.PriceHistory[i].Date);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).SecurityId, domainEntity.Id);
-        }
+        AssertSamePriceRows(domainEntity.PriceHistory, dbEntity.PriceHistory, domainEntity.Id);
 
-        for (int i = 0; i < dbEntity.DividendPayouts.Count; i++)
-        {
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).Id, domainEntity.DistributionEvents[i].Id);
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).PayoutAmount, domainEntity.DistributionEvents[i].PayoutAmount);
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).PayoutDate, domainEntity.DistributionEvents[i].PayoutDate);
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).SecurityId, domainEntity.Id);
-        }
+        AssertSamePayouts(domainEntity.DistributionEvents, dbEntity.DividendPayouts, domainEntity.Id);
     }
 
     [Fact]
@@ -308,24 +260,9 @@ public class SecurityMappersTests
         Assert.Equal(domainEntity.PriceHistory.Last().Date, dbEntity.PriceHistoryLastDataPointDate);
         Assert.Equal(domainEntity.InvestorRelationsURL, dbEntity.InvestorRelationsURL);
 
-        for (int i = 0; i < domainEntity.PriceHistory.Count; i++)
-        {
-            Assert.Equal(domainEntity.PriceHistory[i].Low, dbEntity.PriceHistory.ElementAt(i).Low);
-            Assert.Equal(domainEntity.PriceHistory[i].High, dbEntity.PriceHistory.ElementAt(i).High);
-            Assert.Equal(domainEntity.PriceHistory[i].Open, dbEntity.PriceHistory.ElementAt(i).Open);
-            Assert.Equal(domainEntity.PriceHistory[i].Close, dbEntity.PriceHistory.ElementAt(i).Close);
-            Assert.Equal(domainEntity.PriceHistory[i].Average, dbEntity.PriceHistory.ElementAt(i).Average);
-            Assert.Equal(domainEntity.PriceHistory[i].Date, dbEntity.PriceHistory.ElementAt(i).Date);
-            Assert.Equal(domainEntity.Id, dbEntity.PriceHistory.ElementAt(i).SecurityId);
-        }
+        AssertSamePriceRows(domainEntity.PriceHistory, dbEntity.PriceHistory, domainEntity.Id);
 
-        for (int i = 0; i < domainEntity.DividendPayouts.Count; i++)
-        {
-            Assert.Equal(domainEntity.DividendPayouts[i].Id, dbEntity.DividendPayouts.ElementAt(i).Id);
-            Assert.Equal(domainEntity.DividendPayouts[i].PayoutAmount, dbEntity.DividendPayouts.ElementAt(i).PayoutAmount);
-            Assert.Equal(domainEntity.DividendPayouts[i].PayoutDate, dbEntity.DividendPayouts.ElementAt(i).PayoutDate);
-            Assert.Equal(domainEntity.Id, dbEntity.DividendPayouts.ElementAt(i).SecurityId);
-        }
+        AssertSamePayouts(domainEntity.DividendPayouts, dbEntity.DividendPayouts, domainEntity.Id);
     }
 
     [Fact]
@@ -362,24 +299,9 @@ public class SecurityMappersTests
         Assert.Equal(dbEntity.PriceHistoryLastDataPointDate, domainEntity.PriceHistoryLastDataPointDate);
         Assert.Equal(dbEntity.InvestorRelationsURL, domainEntity.InvestorRelationsURL);
 
-        for (int i = 0; i < dbEntity.PriceHistory.Count; i++)
-        {
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Low, domainEntity.PriceHistory[i].Low);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).High, domainEntity.PriceHistory[i].High);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Open, domainEntity.PriceHistory[i].Open);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Close, domainEntity.PriceHistory[i].Close);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Average, domainEntity.PriceHistory[i].Average);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).Date, domainEntity.PriceHistory[i].Date);
-            Assert.Equal(dbEntity.PriceHistory.ElementAt(i).SecurityId, domainEntity.Id);
-        }
+        AssertSamePriceRows(domainEntity.PriceHistory, dbEntity.PriceHistory, domainEntity.Id);
 
-        for (int i = 0; i < dbEntity.DividendPayouts.Count; i++)
-        {
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).Id, domainEntity.DividendPayouts[i].Id);
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).PayoutAmount, domainEntity.DividendPayouts[i].PayoutAmount);
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).PayoutDate, domainEntity.DividendPayouts[i].PayoutDate);
-            Assert.Equal(dbEntity.DividendPayouts.ElementAt(i).SecurityId, domainEntity.Id);
-        }
+        AssertSamePayouts(domainEntity.DividendPayouts, dbEntity.DividendPayouts, domainEntity.Id);
     }
 
     private static Domain.Securities.MarketData.DailyPrice[] GetSimplePriceHistoryTestData_DomainEntity()
@@ -421,4 +343,40 @@ public class SecurityMappersTests
             ];
         return payouts;
     }
-}
+
+    /// <summary>
+    /// Checks that the domain and database price rows have the same values in the same order and that every database row
+    /// belongs to the security.
+    /// </summary>
+    private static void AssertSamePriceRows(IReadOnlyList<Domain.Securities.MarketData.DailyPrice> domainPrices, IEnumerable<DailyPrice> dbPrices, int securityId)
+    {
+        var dbPriceList = dbPrices.ToList();
+        Assert.Equal(domainPrices.Count, dbPriceList.Count);
+        for (var i = 0; i < domainPrices.Count; i++)
+        {
+            Assert.Equal(domainPrices[i].Low, dbPriceList[i].Low);
+            Assert.Equal(domainPrices[i].High, dbPriceList[i].High);
+            Assert.Equal(domainPrices[i].Open, dbPriceList[i].Open);
+            Assert.Equal(domainPrices[i].Close, dbPriceList[i].Close);
+            Assert.Equal(domainPrices[i].Average, dbPriceList[i].Average);
+            Assert.Equal(domainPrices[i].Date, dbPriceList[i].Date);
+            Assert.Equal(securityId, dbPriceList[i].SecurityId);
+        }
+    }
+
+    /// <summary>
+    /// Checks that the domain payouts (dividends of a stock, distributions of an ETF) and the database payout rows have the same
+    /// values in the same order and that every database row belongs to the security.
+    /// </summary>
+    private static void AssertSamePayouts(IReadOnlyList<Domain.Securities.MarketData.DividendPayout> domainPayouts, IEnumerable<DividendPayout> dbPayouts, int securityId)
+    {
+        var dbPayoutList = dbPayouts.ToList();
+        Assert.Equal(domainPayouts.Count, dbPayoutList.Count);
+        for (var i = 0; i < domainPayouts.Count; i++)
+        {
+            Assert.Equal(domainPayouts[i].Id, dbPayoutList[i].Id);
+            Assert.Equal(domainPayouts[i].PayoutAmount, dbPayoutList[i].PayoutAmount);
+            Assert.Equal(domainPayouts[i].PayoutDate, dbPayoutList[i].PayoutDate);
+            Assert.Equal(securityId, dbPayoutList[i].SecurityId);
+        }
+    }}

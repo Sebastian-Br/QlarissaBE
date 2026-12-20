@@ -1,4 +1,3 @@
-﻿using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Qlarissa.Domain.Settings;
 using Qlarissa.Domain.Settings.Graph;
@@ -7,46 +6,10 @@ using Qlarissa.Infrastructure.DB.Repositories;
 
 namespace Qlarissa.Infrastructure.Tests.DB.Repositories;
 
-/// <summary>Throw-away LocalDB database per test class instance; tests return early when LocalDB is unavailable.</summary>
-public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
+/// <summary>Runs against a throw-away LocalDB database per test (see <see cref="LocalDbTestBase"/>).</summary>
+public sealed class SettingsRepositoryLocalDbTests : LocalDbTestBase
 {
-    private const string Server = "(localdb)\\MSSQLLocalDB";
     private const string UserId = "graph-settings-user";
-    private readonly string _database = "QlarissaTest_" + Guid.NewGuid().ToString("N");
-    private bool _available;
-
-    private string ConnectionString => $"Server={Server};Database={_database};Integrated Security=true;TrustServerCertificate=true;Encrypt=false;Connect Timeout=10";
-
-    public async Task InitializeAsync()
-    {
-        try
-        {
-            await using var master = new SqlConnection($"Server={Server};Database=master;Integrated Security=true;TrustServerCertificate=true;Encrypt=false;Connect Timeout=10");
-            await master.OpenAsync();
-            await using var cmd = master.CreateCommand();
-            cmd.CommandText = $"CREATE DATABASE [{_database}]";
-            await cmd.ExecuteNonQueryAsync();
-            _available = true;
-        }
-        catch (Exception)
-        {
-            _available = false;
-        }
-    }
-
-    public async Task DisposeAsync()
-    {
-        if (!_available) return;
-        SqlConnection.ClearAllPools();
-        await using var master = new SqlConnection($"Server={Server};Database=master;Integrated Security=true;TrustServerCertificate=true;Encrypt=false");
-        await master.OpenAsync();
-        await using var cmd = master.CreateCommand();
-        cmd.CommandText = $"ALTER DATABASE [{_database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_database}]";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    private ApplicationDbContext NewContext() =>
-        new(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(ConnectionString).Options);
 
     private async Task SaveAsync(GraphSettingBase settings)
     {
@@ -73,7 +36,7 @@ public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task AddOrUpdate_PersistsEveryBoundsTransition()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await using (var context = NewContext())
             await context.Database.MigrateAsync();
 
@@ -123,7 +86,7 @@ public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task SyncDisplaySettings_AddsUpdatesAndDeletesWithinTheProfileOnly()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await MigrateAsync();
         Assert.True((await SyncAsync(DeviceProfile.Desktop, 10, new("a", "1"), new("b", "1"), new("keep", "d"))).IsSuccess);
         Assert.True((await SyncAsync(DeviceProfile.Mobile, 10, new DisplaySettingChange("a", "m"))).IsSuccess);
@@ -139,7 +102,7 @@ public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task SyncDisplaySettings_AppliesChangesInOrder_IncludingRepeatedKeys()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await MigrateAsync();
 
         Assert.True((await SyncAsync(DeviceProfile.Desktop, 10, new("a", "1"), new("a", "2"), new("b", "1"), new("b", null), new("c", null), new("c", "3"))).IsSuccess);
@@ -150,7 +113,7 @@ public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task SyncDisplaySettings_QuotaCountsAllProfilesOfTheUser_AfterApplyingTheWholeBatch()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await MigrateAsync();
         await using (var context = NewContext())
         {
@@ -172,7 +135,7 @@ public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task SyncDisplaySettings_OverQuota_FailsAndSavesNothingFromTheBatch()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await MigrateAsync();
         Assert.True((await SyncAsync(DeviceProfile.Desktop, 2, new("a", "1"), new("b", "1"))).IsSuccess);
         var before = await StoredDisplaySettingsAsync();
@@ -195,7 +158,7 @@ public sealed class SettingsRepositoryLocalDbTests : IAsyncLifetime
     [Fact]
     public async Task SyncDisplaySettings_RunsInOneSerializableTransaction_AndSkipsEmptyBatches()
     {
-        if (!_available) return;
+        if (!LocalDbAvailable) return;
         await MigrateAsync();
 
         var recorder = new TransactionRecorder();
