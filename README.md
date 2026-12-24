@@ -129,7 +129,9 @@ correction request; reviewers decide on them. The rules live in `DataCorrectionR
 Approving a request only records the decision; the fix is not applied to the market data yet.
 
 - **API:** `api/DataCorrection/...` (authenticated; JSON in camelCase, enums as camelCase strings such as `approvedWithChanges`).
-  `List`, `Get?id=`, `ActivityStamp?id=` (cheap poll), `UpdateSummary` (the caller's own requests with news), `Create`,
+  `List`, `Get?id=`, `ActivityStamp?id=` (cheap poll of one request), `ListStamp` (cheap poll of the whole list:
+  `requestCount` and `lastActivityAt`), `UpdateSummary` (header notifications, see below), `Settings`
+  (`maxMessageLength`, for the counter when opening a request), `Create`,
   `AddMessage?id=`, `AddRevision?id=`, `Withdraw?id=` (requester), `Upvote?id=`, `RemoveUpvote?id=`, `MarkSeen?id=`, and
   for reviewers only (403 otherwise) `SetFixCandidate?id=&revisionNumber=`, `ClearFixCandidate?id=`, `Approve?id=`,
   `Reject?id=`. Bodies and details carrying market data are polymorphic by `kind` (`dailyPrice`, `dividendPayout`,
@@ -137,6 +139,14 @@ Approving a request only records the decision; the fix is not applied to the mar
   carry no data point ids. Proposals may change the date (for example to correct a split's date). Errors are
   ProblemDetails: 400 invalid input, 403 not allowed, 404 unknown request or security, 409 closed request or concurrent
   change.
+- **Missing data points:** a request (or a later revision) that adds a data point is rejected with 400 if the security
+  already has a stored data point of that kind at the proposed date ("Report it as a correction (update) instead.").
+  ETF dividend payouts are looked up in the ETF's distribution events. For pending additions, the details carry
+  `storedDataPointDates` for users who may revise, so the client can show the same message inline.
+- **Notifications:** `UpdateSummary` returns `updatedOwnRequestIds` (the caller's own requests with activity by others
+  since they last viewed them; upvotes don't count) and, for reviewers only, `unseenPendingRequestIds` (pending requests
+  of other users that the reviewer has never viewed). `notificationCount` is the sum. Viewing a request (`MarkSeen`)
+  clears both.
 
 - **Message length:** `DataCorrection:MaxMessageLength` in `appsettings.json` (default 1000, allowed 1–4000; validated at
   startup) limits messages, closing messages and rejection reasons. The length is counted after trimming.

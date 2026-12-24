@@ -95,6 +95,128 @@ public class DataCorrectionManagerTests
     }
 
     [Fact]
+    public async Task Create_AddForDateWithStoredDataPoint_SuggestsAnUpdateInstead()
+    {
+        var result = await CreateManager(maxMessageLength: 100).CreateAsync(
+            Requester, SecurityId, PayoutDate, CorrectionOperation.Add, ProposedPayout(), "Missing payout", CancellationToken.None);
+
+        var error = Assert.IsType<ValidationError>(Assert.Single(result.Errors));
+        Assert.Equal("A dividend payout is already stored for 2026-05-01. Report it as a correction (update) instead.", error.Message);
+        _repository.Verify(repository => repository.SaveAsync(It.IsAny<SecurityDataCorrectionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Create_AddMissingDailyPrice_HasNoOriginal()
+    {
+        var missingDate = new DateOnly(2026, 6, 12);
+        var proposed = new DailyPrice { Date = missingDate, Open = 10, High = 12, Low = 9, Close = 11, Average = 10.5 };
+
+        var result = await CreateManager().CreateAsync(
+            Requester, SecurityId, missingDate, CorrectionOperation.Add, proposed, "Missing price", CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        var request = Assert.IsType<DailyPriceCorrectionRequest>(result.Value);
+        Assert.Null(request.Original);
+        Assert.Equal(missingDate, request.DataPointDate);
+    }
+
+    [Fact]
+    public async Task Create_ForEtfDistribution_FindsTheStoredDistribution()
+    {
+        var etf = new ETF
+        {
+            Id = SecurityId, Name = "Example ETF", Symbol = "EXE",
+            DistributionEvents = [new DividendPayout { Id = 5, PayoutDate = PayoutDate, PayoutAmount = 0.80 }],
+        };
+        _securityRepository.Setup(repository => repository.GetSecurityFromCacheAsync(SecurityId, It.IsAny<CancellationToken>())).ReturnsAsync(etf);
+
+        var update = await CreateManager().CreateAsync(
+            Requester, SecurityId, PayoutDate, CorrectionOperation.Update, ProposedPayout(), "Wrong amount", CancellationToken.None);
+        var addOnStoredDate = await CreateManager(maxMessageLength: 100).CreateAsync(
+            Requester, SecurityId, PayoutDate, CorrectionOperation.Add, ProposedPayout(), "Missing payout", CancellationToken.None);
+
+        Assert.True(update.IsSuccess);
+        Assert.Equal(0.80, ((DividendPayoutCorrectionRequest)update.Value).Original!.PayoutAmount);
+        Assert.Equal("A dividend payout is already stored for 2026-05-01. Report it as a correction (update) instead.",
+            Assert.Single(addOnStoredDate.Errors).Message);
+    }
+
+    private DividendPayoutCorrectionRequest StoredPendingAddRequest()
+    {
+        var missingDate = PayoutDate.AddDays(10);
+        var request = new DividendPayoutCorrectionRequest { Id = RequestId, SecurityId = SecurityId };
+        var openResult = DataCorrection.DataCorrectionRules.Open(
+            request, Requester, null, CorrectionOperation.Add, new DividendPayout { PayoutDate = missingDate, PayoutAmount = 0.5 },
+            "Missing payout", Now.UtcDateTime.AddDays(-1));
+        Assert.True(openResult.IsSuccess);
+        _repository.Setup(repository => repository.GetAsync(RequestId, It.IsAny<CancellationToken>())).ReturnsAsync(request);
+        return request;
+    }
+
+    [Fact]
+    public async Task AddRevision_OfAdditionOntoAStoredDate_SuggestsAnUpdateAndIsNotSaved()
+    {
+        StoredPendingAddRequest();
+
+        var result = await CreateManager().AddRevisionAsync(
+            RequestId, Requester, false, CorrectionOperation.Add, new DividendPayout { PayoutDate = PayoutDate, PayoutAmount = 0.6 }, CancellationToken.None);
+
+        Assert.Equal("A dividend payout is already stored for 2026-05-01. Report it as a correction (update) instead.", Assert.Single(result.Errors).Message);
+        _repository.Verify(repository => repository.SaveAsync(It.IsAny<SecurityDataCorrectionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddRevision_OfAdditionOntoAFreeDate_IsSaved()
+    {
+        var request = StoredPendingAddRequest();
+
+        var result = await CreateManager().AddRevisionAsync(
+            RequestId, Requester, false, CorrectionOperation.Add, new DividendPayout { PayoutDate = PayoutDate.AddDays(20), PayoutAmount = 0.6 },
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        _repository.Verify(repository => repository.SaveAsync(request, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetDetails_OfAddition_ListsTheStoredDatesForUsersWhoMayRevise()
+    {
+        StoredPendingAddRequest();
+
+        var requester = await CreateManager().GetDetailsAsync(RequestId, Requester, isReviewer: false, CancellationToken.None);
+        var otherUser = await CreateManager().GetDetailsAsync(RequestId, OtherUser, isReviewer: false, CancellationToken.None);
+
+        Assert.Equal([PayoutDate], requester.Value.StoredDataPointDates);
+        Assert.Null(otherUser.Value.StoredDataPointDates);
+    }
+
+    [Fact]
+    public async Task GetDetails_OfCorrection_HasNoStoredDates()
+    {
+        StoredPendingRequest();
+
+        var details = await CreateManager().GetDetailsAsync(RequestId, Requester, isReviewer: false, CancellationToken.None);
+
+        Assert.Null(details.Value.StoredDataPointDates);
+    }
+
+    [Fact]
+    public async Task GetUpdateSummary_CountsUnseenPendingRequestsOnlyForReviewers()
+    {
+        _repository.Setup(repository => repository.GetUpdatedRequestIdsAsync(Reviewer, It.IsAny<CancellationToken>())).ReturnsAsync([2]);
+        _repository.Setup(repository => repository.GetUnseenPendingRequestIdsAsync(Reviewer, It.IsAny<CancellationToken>())).ReturnsAsync([5, 6]);
+
+        var asReviewer = await CreateManager().GetUpdateSummaryAsync(Reviewer, isReviewer: true, CancellationToken.None);
+        var asRegularUser = await CreateManager().GetUpdateSummaryAsync(Reviewer, isReviewer: false, CancellationToken.None);
+
+        Assert.Equal([2], asReviewer.UpdatedOwnRequestIds);
+        Assert.Equal([5, 6], asReviewer.UnseenPendingRequestIds);
+        Assert.Equal([2], asRegularUser.UpdatedOwnRequestIds);
+        Assert.Empty(asRegularUser.UnseenPendingRequestIds);
+        _repository.Verify(repository => repository.GetUnseenPendingRequestIdsAsync(Reviewer, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task Create_AddWithDifferentProposedDate_IsValidationError()
     {
         var result = await CreateManager().CreateAsync(

@@ -58,6 +58,10 @@ public sealed class DataCorrectionController(
         return CorrectionRequestDetail.FromApplicationModel(details.Value, user.Value.Id, _options.MaxMessageLength);
     }
 
+    /// <summary>The configured limits, for example the maximum message length shown by the counter when opening a request.</summary>
+    [HttpGet]
+    public ActionResult<CorrectionSettings> Settings() => new CorrectionSettings { MaxMessageLength = _options.MaxMessageLength };
+
     /// <summary>When the request last changed. Cheap to poll; reload the details only when the value changed.</summary>
     [HttpGet]
     public async Task<ActionResult<CorrectionActivityStamp>> ActivityStamp([FromQuery(Name = "id")] int id, CancellationToken cancellationToken)
@@ -68,7 +72,10 @@ public sealed class DataCorrectionController(
         return new CorrectionActivityStamp { LastActivityAt = lastActivityAt.Value };
     }
 
-    /// <summary>The current user's own requests that someone else changed since the user last viewed them.</summary>
+    /// <summary>
+    /// What the update badge counts: the caller's own requests that someone else changed since the caller last viewed them,
+    /// and, for reviewers, pending requests of other users the reviewer has never viewed.
+    /// </summary>
     [HttpGet]
     public async Task<ActionResult<CorrectionUpdateSummary>> UpdateSummary(CancellationToken cancellationToken)
     {
@@ -76,8 +83,16 @@ public sealed class DataCorrectionController(
         if (user.IsFailed)
             return this.ToProblem(user);
 
-        var updatedRequestIds = await _manager.GetUpdatedRequestIdsAsync(user.Value.Id, cancellationToken);
-        return new CorrectionUpdateSummary { UpdatedRequestCount = updatedRequestIds.Count, UpdatedRequestIds = updatedRequestIds };
+        var summary = await _manager.GetUpdateSummaryAsync(user.Value.Id, IsReviewer, cancellationToken);
+        return CorrectionUpdateSummary.FromApplicationModel(summary);
+    }
+
+    /// <summary>A cheap fingerprint of the request list (count and latest activity). Poll it and offer a refresh when it changed.</summary>
+    [HttpGet]
+    public async Task<ActionResult<CorrectionListStamp>> ListStamp(CancellationToken cancellationToken)
+    {
+        var stamp = await _manager.GetListStampAsync(cancellationToken);
+        return new CorrectionListStamp { RequestCount = stamp.RequestCount, LastActivityAt = stamp.LastActivityAt };
     }
 
     [HttpPost]

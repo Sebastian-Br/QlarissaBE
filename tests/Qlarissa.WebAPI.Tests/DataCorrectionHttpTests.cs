@@ -52,6 +52,23 @@ public class DataCorrectionHttpTests
     }
 
     [Fact]
+    public async Task UpdateSummary_PassesTheReviewerRole_SoOnlyReviewersGetUnseenPendingRequests()
+    {
+        await using var api = await new ProductionPipelineTestApi().StartAsync();
+        var manager = api.DataCorrections;
+        manager.Setup(m => m.GetUpdateSummaryAsync(UserId, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataCorrectionUpdateSummary { UpdatedOwnRequestIds = [4] });
+        manager.Setup(m => m.GetUpdateSummaryAsync(UserId, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataCorrectionUpdateSummary { UpdatedOwnRequestIds = [4], UnseenPendingRequestIds = [6, 7] });
+
+        var regular = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "UpdateSummary"));
+        Assert.Equal((1, 0), (regular.GetProperty("notificationCount").GetInt32(), regular.GetProperty("unseenPendingRequestCount").GetInt32()));
+
+        var reviewer = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "UpdateSummary", roles: QlarissaRoles.Reviewer));
+        Assert.Equal((3, 2), (reviewer.GetProperty("notificationCount").GetInt32(), reviewer.GetProperty("unseenPendingRequestCount").GetInt32()));
+    }
+
+    [Fact]
     public async Task Create_BindsTheProposedDataOfEachKind()
     {
         await using var api = await new ProductionPipelineTestApi().StartAsync();
@@ -227,6 +244,7 @@ public class DataCorrectionHttpTests
         Assert.Equal((1, true), (detail.GetProperty("upvoteCount").GetInt32(), detail.GetProperty("hasUpvoted").GetBoolean()));
         Assert.False(detail.GetProperty("permissions").GetProperty("canPostMessage").GetBoolean());
         Assert.Equal(1000, detail.GetProperty("maxMessageLength").GetInt32());
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("storedDataPointDates").ValueKind);
     }
 
     [Fact]
@@ -244,7 +262,10 @@ public class DataCorrectionHttpTests
                 RequesterDisplayName = "Me", LastActivityAt = lastActivityAt, UpvoteCount = 2, MessageCount = 3, HasUpdates = true,
             },
         ]);
-        manager.Setup(m => m.GetUpdatedRequestIdsAsync(UserId, It.IsAny<CancellationToken>())).ReturnsAsync([4, 8]);
+        manager.Setup(m => m.GetUpdateSummaryAsync(UserId, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataCorrectionUpdateSummary { UpdatedOwnRequestIds = [4, 8], UnseenPendingRequestIds = [11] });
+        manager.Setup(m => m.GetListStampAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataCorrectionListStamp { RequestCount = 3, LastActivityAt = lastActivityAt });
         manager.Setup(m => m.GetLastActivityAtAsync(4, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Ok(lastActivityAt));
 
         var summary = Assert.Single((await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "List"))).EnumerateArray());
@@ -256,11 +277,21 @@ public class DataCorrectionHttpTests
         Assert.False(summary.TryGetProperty("requestedByUserId", out _));
 
         var updates = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "UpdateSummary"));
-        Assert.Equal(2, updates.GetProperty("updatedRequestCount").GetInt32());
-        Assert.Equal([4, 8], updates.GetProperty("updatedRequestIds").EnumerateArray().Select(id => id.GetInt32()));
+        Assert.Equal(3, updates.GetProperty("notificationCount").GetInt32());
+        Assert.Equal(2, updates.GetProperty("updatedOwnRequestCount").GetInt32());
+        Assert.Equal([4, 8], updates.GetProperty("updatedOwnRequestIds").EnumerateArray().Select(id => id.GetInt32()));
+        Assert.Equal(1, updates.GetProperty("unseenPendingRequestCount").GetInt32());
+        Assert.Equal([11], updates.GetProperty("unseenPendingRequestIds").EnumerateArray().Select(id => id.GetInt32()));
+
+        var listStamp = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "ListStamp"));
+        Assert.Equal(3, listStamp.GetProperty("requestCount").GetInt32());
+        Assert.Equal("2026-06-15T09:30:00Z", listStamp.GetProperty("lastActivityAt").GetString());
 
         var stamp = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "ActivityStamp?id=4"));
         Assert.Equal("2026-06-15T09:30:00Z", stamp.GetProperty("lastActivityAt").GetString());
+
+        var settings = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "Settings"));
+        Assert.Equal(1000, settings.GetProperty("maxMessageLength").GetInt32());
     }
 
     [Fact]
@@ -277,7 +308,11 @@ public class DataCorrectionHttpTests
         };
         await using var api = await new ProductionPipelineTestApi().StartAsync();
         api.DataCorrections.Setup(m => m.GetDetailsAsync(8, UserId, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new DataCorrectionRequestDetails { Request = split, Permissions = new DataCorrectionPermissions() }));
+            .ReturnsAsync(Result.Ok(new DataCorrectionRequestDetails
+            {
+                Request = split, Permissions = new DataCorrectionPermissions(),
+                StoredDataPointDates = [new DateOnly(2019, 6, 28), new DateOnly(2025, 1, 7)],
+            }));
         api.DataCorrections.Setup(m => m.GetDetailsAsync(9, UserId, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(new DataCorrectionRequestDetails { Request = payout, Permissions = new DataCorrectionPermissions() }));
 
@@ -286,6 +321,7 @@ public class DataCorrectionHttpTests
         Assert.Equal(["date", "splitRatio"], splitDetail.GetProperty("original").EnumerateObject().Select(property => property.Name));
         Assert.Equal(["date", "splitRatio"],
             splitDetail.GetProperty("revisions")[0].GetProperty("proposedData").EnumerateObject().Select(property => property.Name));
+        Assert.Equal(["2019-06-28", "2025-01-07"], splitDetail.GetProperty("storedDataPointDates").EnumerateArray().Select(date => date.GetString()));
 
         var payoutDetail = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "Get?id=9"));
         Assert.Equal(["payoutDate", "payoutAmount"], payoutDetail.GetProperty("original").EnumerateObject().Select(property => property.Name));

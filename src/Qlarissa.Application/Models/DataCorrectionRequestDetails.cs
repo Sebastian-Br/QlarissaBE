@@ -20,6 +20,12 @@ public sealed class DataCorrectionRequestDetails
     /// <summary>Whether the user the details were created for has upvoted the request.</summary>
     public bool HasUpvoted { get; set; }
 
+    /// <summary>
+    /// For a request about a missing data point that the user may revise: the dates that already have a stored data point
+    /// of the request's kind, which a revision cannot add. Null otherwise.
+    /// </summary>
+    public IReadOnlyList<DateOnly>? StoredDataPointDates { get; set; }
+
     /// <summary>What the user the details were created for may do with the request right now.</summary>
     public required DataCorrectionPermissions Permissions { get; set; }
 }

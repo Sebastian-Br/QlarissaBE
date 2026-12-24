@@ -232,6 +232,29 @@ public sealed class DataCorrectionRepository(ApplicationDbContext context) : IDa
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<int>> GetUnseenPendingRequestIdsAsync(string userId, CancellationToken cancellationToken)
+    {
+        return await _context.SecurityDataCorrectionRequests
+            .Where(request => request.Status == DomainCorrections.CorrectionStatus.Pending)
+            .Where(request => request.RequestedByUserId == null || request.RequestedByUserId != userId)
+            .Where(request => !request.SeenStates.Any(seenState => seenState.UserId == userId))
+            .OrderBy(request => request.Id)
+            .Select(request => request.Id)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<DataCorrectionListStamp> GetListStampAsync(CancellationToken cancellationToken)
+    {
+        var activities = _context.Set<CorrectionRequestActivity>();
+        var requestCount = await activities.CountAsync(cancellationToken);
+        var lastActivityAt = await activities.MaxAsync(activity => (DateTime?)activity.LastActivityAt, cancellationToken);
+        return new DataCorrectionListStamp
+        {
+            RequestCount = requestCount,
+            LastActivityAt = lastActivityAt is DateTime value ? SecurityDataCorrectionRequest.AsUtc(value) : null,
+        };
+    }
+
     private async Task<bool> UpdateLastSeenAtAsync(int requestId, string userId, DateTime seenAt, CancellationToken cancellationToken)
     {
         var updatedRows = await _context.SecurityDataCorrectionSeenStates

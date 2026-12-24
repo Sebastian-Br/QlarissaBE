@@ -60,4 +60,16 @@ public interface IDataCorrectionRepository
     /// opened, if the user has not viewed them). Upvotes do not count, because they are not request activity.
     /// </summary>
     Task<IReadOnlyList<int>> GetUpdatedRequestIdsAsync(string userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Ids of pending requests of other users that the user has never viewed. Used to notify reviewers of new requests;
+    /// viewing a request (<see cref="MarkSeenAsync"/>) removes it.
+    /// </summary>
+    Task<IReadOnlyList<int>> GetUnseenPendingRequestIdsAsync(string userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A cheap fingerprint of the request list: the number of requests and the latest activity of any request. Clients
+    /// poll it and offer a refresh when it changes. Upvotes do not change it, because they are not request activity.
+    /// </summary>
+    Task<DataCorrectionListStamp> GetListStampAsync(CancellationToken cancellationToken);
 }

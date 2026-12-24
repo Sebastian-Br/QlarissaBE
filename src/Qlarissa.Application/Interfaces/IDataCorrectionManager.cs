@@ -72,8 +72,14 @@ public interface IDataCorrectionManager
     /// <summary>Records that the user viewed the request now, which clears its "has updates" state for the requester.</summary>
     Task<Result> MarkSeenAsync(int requestId, string userId, CancellationToken cancellationToken);
 
-    /// <summary>The Ids of the user's own requests that someone else changed since the user last viewed them (for the update badge).</summary>
-    Task<IReadOnlyList<int>> GetUpdatedRequestIdsAsync(string userId, CancellationToken cancellationToken);
+    /// <summary>
+    /// What the update badge counts for the user: their own requests that someone else changed since they last viewed them,
+    /// and, for reviewers, pending requests of other users they have never viewed. Viewing a request clears both.
+    /// </summary>
+    Task<DataCorrectionUpdateSummary> GetUpdateSummaryAsync(string userId, bool isReviewer, CancellationToken cancellationToken);
+
+    /// <summary>A cheap fingerprint of the request list, for clients to poll and offer a refresh when it changes.</summary>
+    Task<DataCorrectionListStamp> GetListStampAsync(CancellationToken cancellationToken);
 
     /// <summary>When the request last changed; cheap enough for clients to poll and reload the details only when it changed.</summary>
     Task<Result<DateTime>> GetLastActivityAtAsync(int requestId, CancellationToken cancellationToken);

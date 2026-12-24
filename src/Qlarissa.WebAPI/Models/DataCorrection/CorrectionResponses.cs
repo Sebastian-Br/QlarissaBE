@@ -141,6 +141,12 @@ public abstract class CorrectionRequestDetail
     /// <summary>The longest message (after trimming) the server accepts, for a character counter.</summary>
     public int MaxMessageLength { get; set; }
 
+    /// <summary>
+    /// For a request about a missing data point that the current user may revise: the dates that already have a stored data
+    /// point of this kind, which a revision cannot add. Null otherwise.
+    /// </summary>
+    public IReadOnlyList<DateOnly>? StoredDataPointDates { get; set; }
+
     public static CorrectionRequestDetail FromApplicationModel(DataCorrectionRequestDetails details, string currentUserId, int maxMessageLength)
     {
         CorrectionParticipant ParticipantOf(string? userId) =>
@@ -183,6 +189,7 @@ public abstract class CorrectionRequestDetail
             .ToList();
         detail.Permissions = details.Permissions;
         detail.MaxMessageLength = maxMessageLength;
+        detail.StoredDataPointDates = details.StoredDataPointDates;
         return detail;
     }
 }
@@ -257,18 +264,52 @@ public sealed class CorrectionMessageModel
     public string Text { get; set; } = string.Empty;
 }
 
-/// <summary>The current user's own requests with news, for the update badge (DataCorrection/UpdateSummary).</summary>
+/// <summary>What the update badge counts for the current user (DataCorrection/UpdateSummary).</summary>
 public sealed class CorrectionUpdateSummary
 {
-    public int UpdatedRequestCount { get; set; }
+    /// <summary>The number of badge dots: updated own requests plus unseen pending requests (the two never overlap).</summary>
+    public int NotificationCount { get; set; }
 
-    public IReadOnlyList<int> UpdatedRequestIds { get; set; } = [];
+    /// <summary>The user's own requests that someone else changed since the user last viewed them.</summary>
+    public int UpdatedOwnRequestCount { get; set; }
+
+    public IReadOnlyList<int> UpdatedOwnRequestIds { get; set; } = [];
+
+    /// <summary>For reviewers: pending requests of other users the reviewer has never viewed; always 0 for other users.</summary>
+    public int UnseenPendingRequestCount { get; set; }
+
+    public IReadOnlyList<int> UnseenPendingRequestIds { get; set; } = [];
+
+    public static CorrectionUpdateSummary FromApplicationModel(DataCorrectionUpdateSummary summary) => new()
+    {
+        NotificationCount = summary.UpdatedOwnRequestIds.Count + summary.UnseenPendingRequestIds.Count,
+        UpdatedOwnRequestCount = summary.UpdatedOwnRequestIds.Count,
+        UpdatedOwnRequestIds = summary.UpdatedOwnRequestIds,
+        UnseenPendingRequestCount = summary.UnseenPendingRequestIds.Count,
+        UnseenPendingRequestIds = summary.UnseenPendingRequestIds,
+    };
+}
+
+/// <summary>A cheap fingerprint of the request list (DataCorrection/ListStamp); offer a refresh when it differs.</summary>
+public sealed class CorrectionListStamp
+{
+    public int RequestCount { get; set; }
+
+    /// <summary>The latest activity of any request; null if there are no requests.</summary>
+    public DateTime? LastActivityAt { get; set; }
 }
 
 /// <summary>When a request last changed (DataCorrection/ActivityStamp); reload the details only when it differs.</summary>
 public sealed class CorrectionActivityStamp
 {
     public DateTime LastActivityAt { get; set; }
+}
+
+/// <summary>Limits the client needs before a request exists, e.g. for the message counter when opening one (DataCorrection/Settings).</summary>
+public sealed class CorrectionSettings
+{
+    /// <summary>The longest message (after trimming) the server accepts.</summary>
+    public int MaxMessageLength { get; set; }
 }
 
 /// <summary>The response of DataCorrection/Create.</summary>

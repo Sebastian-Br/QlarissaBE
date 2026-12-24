@@ -2,6 +2,7 @@ using FluentResults;
 using Microsoft.EntityFrameworkCore;
 using Qlarissa.Application;
 using Qlarissa.Application.DataCorrection;
+using Qlarissa.Application.Models;
 using Qlarissa.Domain.Securities.DataCorrection;
 using Qlarissa.Domain.Securities.MarketData;
 using Qlarissa.Infrastructure.DB.Entities;
@@ -424,6 +425,62 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         await ChangeAsync<DailyPriceCorrectionRequest>(requestId,
             request => DataCorrectionRules.Reject(request, Reviewer, isReviewer: true, "Data is correct", OpenedAt.AddHours(7)));
         Assert.Equal([requestId], await UpdatedIdsAsync(Requester));
+    }
+
+    [Fact]
+    public async Task UnseenPendingRequests_ArePendingRequestsOfOthersTheUserHasNotViewed()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        var viewedRequestId = await OpenDailyPriceRequestAsync(securityId);
+        var closedRequestId = await OpenDailyPriceRequestAsync(securityId);
+        var unseenRequestId = await OpenDailyPriceRequestAsync(securityId);
+
+        async Task<IReadOnlyList<int>> UnseenIdsAsync(string userId)
+        {
+            await using var context = NewContext();
+            return await new DataCorrectionRepository(context).GetUnseenPendingRequestIdsAsync(userId, default);
+        }
+
+        Assert.Empty(await UnseenIdsAsync(Requester));
+        Assert.Equal([viewedRequestId, closedRequestId, unseenRequestId], await UnseenIdsAsync(Reviewer));
+
+        await using (var context = NewContext())
+        {
+            await new DataCorrectionRepository(context).MarkSeenAsync(viewedRequestId, Reviewer, OpenedAt.AddHours(1), default);
+        }
+        await ChangeAsync<DailyPriceCorrectionRequest>(closedRequestId,
+            request => DataCorrectionRules.Withdraw(request, Requester, "Never mind", OpenedAt.AddHours(1)));
+
+        Assert.Equal([unseenRequestId], await UnseenIdsAsync(Reviewer));
+        Assert.Equal([viewedRequestId, unseenRequestId], await UnseenIdsAsync(OtherUser));
+    }
+
+    [Fact]
+    public async Task ListStamp_ChangesWithNewRequestsAndActivity()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+
+        async Task<DataCorrectionListStamp> StampAsync()
+        {
+            await using var context = NewContext();
+            return await new DataCorrectionRepository(context).GetListStampAsync(default);
+        }
+
+        var empty = await StampAsync();
+        Assert.Equal(0, empty.RequestCount);
+        Assert.Null(empty.LastActivityAt);
+
+        var requestId = await OpenDailyPriceRequestAsync(securityId);
+        var opened = await StampAsync();
+        Assert.Equal(1, opened.RequestCount);
+        Assert.Equal(OpenedAt, opened.LastActivityAt);
+        Assert.Equal(DateTimeKind.Utc, opened.LastActivityAt!.Value.Kind);
+
+        await ChangeAsync<DailyPriceCorrectionRequest>(requestId,
+            request => DataCorrectionRules.AddMessage(request, OtherUser, "Same here", OpenedAt.AddHours(1)));
+        Assert.Equal(OpenedAt.AddHours(1), (await StampAsync()).LastActivityAt);
     }
 
     [Fact]
