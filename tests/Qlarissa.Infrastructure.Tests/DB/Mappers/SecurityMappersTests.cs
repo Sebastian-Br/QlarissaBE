@@ -9,8 +9,8 @@ public class SecurityMappersTests
     public void DailyPrice_FromDomainEntity_LeavesDatabaseIdForTheDatabaseToGenerate()
     {
         var security = new Domain.Securities.Stock { Id = 5 };
-        var dbEntity = DailyPrice.FromDomainEntity(
-            new Domain.Securities.MarketData.DailyPrice { Date = new DateOnly(2025, 1, 2), Average = 3 }, security);
+        var dbEntity = DailyPrice.FromDomain(
+            new Domain.Securities.MarketData.DailyPrice { Date = new DateOnly(2025, 1, 2), Average = 3 }, security.Id);
 
         Assert.Equal(0, dbEntity.Id);
         Assert.Equal(5, dbEntity.SecurityId);

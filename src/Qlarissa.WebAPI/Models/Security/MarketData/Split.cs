@@ -8,13 +8,23 @@ public sealed class Split
 
     public double SplitRatio { get; set; }
 
-    public static Split FromDomainEntity(Domain.Securities.MarketData.Split domainEntity)
+    public static Split FromDomain(Domain.Securities.MarketData.Split domainEntity)
     {
         return new Split
         {
             Id = domainEntity.Id,
             Date = domainEntity.Date,
             SplitRatio = domainEntity.SplitRatio
+        };
+    }
+
+    public Domain.Securities.MarketData.Split ToDomain()
+    {
+        return new Domain.Securities.MarketData.Split
+        {
+            Id = Id,
+            Date = Date,
+            SplitRatio = SplitRatio
         };
     }
 }

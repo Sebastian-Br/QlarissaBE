@@ -16,21 +16,21 @@ public sealed class DividendPayout
 
     public PubliclyTradedSecurityBase Security { get; set; }
 
-    public static DividendPayout FromDomainEntity(Domain.Securities.MarketData.DividendPayout payout, Domain.Securities.Base.PubliclyTradedSecurityBase security)
+    public static DividendPayout FromDomain(Domain.Securities.MarketData.DividendPayout payout, int securityId)
         => new()
         {
             Id = payout.Id,
             PayoutDate = payout.PayoutDate,
             PayoutAmount = payout.PayoutAmount,
-            SecurityId = security.Id
+            SecurityId = securityId
         };
 
-    public static Domain.Securities.MarketData.DividendPayout ToDomainEntity(DividendPayout dbEntity)
+    public Domain.Securities.MarketData.DividendPayout ToDomain()
         => new()
         {
-            Id = dbEntity.Id,
-            PayoutDate = dbEntity.PayoutDate,
-            PayoutAmount = dbEntity.PayoutAmount,
+            Id = Id,
+            PayoutDate = PayoutDate,
+            PayoutAmount = PayoutAmount,
         };
 
     public void UpdateFromDbEntity(DividendPayout dp)

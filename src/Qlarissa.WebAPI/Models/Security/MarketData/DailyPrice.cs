@@ -9,7 +9,7 @@ public sealed class DailyPrice
     public double Average { get; set; }
     public DateOnly Date { get; set; }
 
-    public static DailyPrice FromDomainEntity(Domain.Securities.MarketData.DailyPrice domainEntity)
+    public static DailyPrice FromDomain(Domain.Securities.MarketData.DailyPrice domainEntity)
     {
         return new DailyPrice
         {
@@ -19,6 +19,19 @@ public sealed class DailyPrice
             Low = domainEntity.Low,
             Average = domainEntity.Average,
             Date = domainEntity.Date
+        };
+    }
+
+    public Domain.Securities.MarketData.DailyPrice ToDomain()
+    {
+        return new Domain.Securities.MarketData.DailyPrice
+        {
+            Open = Open,
+            Close = Close,
+            High = High,
+            Low = Low,
+            Average = Average,
+            Date = Date
         };
     }
 }

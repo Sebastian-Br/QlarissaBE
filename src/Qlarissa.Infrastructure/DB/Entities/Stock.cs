@@ -22,8 +22,8 @@ public sealed class Stock : PubliclyTradedSecurityBase
     {
         Stock stock = new();
         FromDomainEntity(domainEntity, stock);
-        stock.DividendPayouts = domainEntity.DividendPayouts.OrderBy(x => x.PayoutDate).Select(x => DividendPayout.FromDomainEntity(x, domainEntity)).ToList();
-        stock.Splits = domainEntity.Splits.OrderBy(x => x.Date).Select(x => Split.FromDomainEntity(x, domainEntity)).ToList();
+        stock.DividendPayouts = domainEntity.DividendPayouts.OrderBy(x => x.PayoutDate).Select(x => DividendPayout.FromDomain(x, domainEntity)).ToList();
+        stock.Splits = domainEntity.Splits.OrderBy(x => x.Date).Select(x => Split.FromDomain(x, domainEntity)).ToList();
         stock.ISIN = domainEntity.ISIN;
         stock.InvestorRelationsURL = domainEntity.InvestorRelationsURL;
         stock.BusinessSummary = domainEntity.BusinessSummary;
@@ -39,8 +39,8 @@ public sealed class Stock : PubliclyTradedSecurityBase
         Domain.Securities.Stock domainEntity = new();
         ToDomainEntity(domainEntity, this);
         // payouts and splits sorted by repository/database
-        domainEntity.DividendPayouts = DividendPayouts.Select(DividendPayout.ToDomainEntity).ToList();
-        domainEntity.Splits = Splits.Select(Split.ToDomainEntity).ToList();
+        domainEntity.DividendPayouts = DividendPayouts.Select(DividendPayout.ToDomain).ToList();
+        domainEntity.Splits = Splits.Select(Split.ToDomain).ToList();
         domainEntity.ISIN = ISIN;
         domainEntity.InvestorRelationsURL = InvestorRelationsURL;
         domainEntity.BusinessSummary = BusinessSummary;

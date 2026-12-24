@@ -16,24 +16,24 @@ public sealed class Split
 
     public PubliclyTradedSecurityBase Security { get; set; }
 
-    public static Split FromDomainEntity(Domain.Securities.MarketData.Split domainEntity, Domain.Securities.Base.PubliclyTradedSecurityBase security)
+    public static Split FromDomain(Domain.Securities.MarketData.Split domainEntity, int securityId)
     {
         return new Split
         {
             Id = domainEntity.Id,
             Date = domainEntity.Date,
             SplitRatio = domainEntity.SplitRatio,
-            SecurityId = security.Id
+            SecurityId = securityId
         };
     }
 
-    public static Domain.Securities.MarketData.Split ToDomainEntity(Split split)
+    public Domain.Securities.MarketData.Split ToDomain()
     {
         return new Domain.Securities.MarketData.Split
         {
-            Id = split.Id,
-            Date = split.Date,
-            SplitRatio = split.SplitRatio
+            Id = Id,
+            Date = Date,
+            SplitRatio = SplitRatio
         };
     }
 }

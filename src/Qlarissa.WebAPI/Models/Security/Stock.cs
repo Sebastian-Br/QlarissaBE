@@ -27,8 +27,8 @@ public sealed class Stock : PubliclyTradedSecurityBase
     {
         Stock stock = new();
         FromDomainEntity(domainEntity, stock);
-        stock.DividendPayouts = domainEntity.DividendPayouts.Select(DividendPayout.FromDomainEntity).ToList();
-        stock.Splits = domainEntity.Splits.Select(Split.FromDomainEntity).ToList();
+        stock.DividendPayouts = domainEntity.DividendPayouts.Select(DividendPayout.FromDomain).ToList();
+        stock.Splits = domainEntity.Splits.Select(Split.FromDomain).ToList();
         stock.ISIN = domainEntity.ISIN;
         stock.InvestorRelationsURL = domainEntity.InvestorRelationsURL;
         stock.BusinessSummary = domainEntity.BusinessSummary;
