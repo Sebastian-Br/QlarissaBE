@@ -103,7 +103,7 @@ public class QlarissaUserManagerTests
                 It.IsAny<DateTime>(),
                 It.IsAny<DateTime>()))
             .Returns(Task.CompletedTask);
-        jwtServiceMock.Setup(x => x.GenerateToken(user)).Returns(token);
+        jwtServiceMock.Setup(x => x.GenerateToken(user, It.IsAny<IReadOnlyList<string>>())).Returns(token);
         var sut = CreateManager(userRepositoryMock.Object, jwtServiceMock.Object, refreshTokenRepositoryMock.Object);
         var result = await sut.LoginAsync(user.UserName, testUserPassword);
         Assert.True(result.IsSuccess);
@@ -167,7 +167,7 @@ public class QlarissaUserManagerTests
         var users = new Mock<IUserRepository>();
         users.Setup(repository => repository.GetByIdAsync(user.Id)).ReturnsAsync(user);
         var jwt = new Mock<IJwtService>();
-        jwt.Setup(service => service.GenerateToken(user)).Returns("new-access");
+        jwt.Setup(service => service.GenerateToken(user, It.IsAny<IReadOnlyList<string>>())).Returns("new-access");
         var refreshTokens = new Mock<IRefreshTokenRepository>();
         refreshTokens
             .Setup(repository => repository.RotateAsync(
@@ -207,5 +207,35 @@ public class QlarissaUserManagerTests
             refreshTokens.Object).RefreshAsync("invalid");
 
         Assert.True(result.IsFailed);
+    }
+
+    [Fact]
+    public async Task LoginAndRefresh_PassTheUsersCurrentRolesToTheAccessToken()
+    {
+        var user = new QlarissaUser { Id = "stable-user-id", UserName = "reviewer", Email = "reviewer@example.com" };
+        IReadOnlyList<string> roles = [QlarissaRoles.Reviewer];
+        var users = new Mock<IUserRepository>();
+        users.Setup(repository => repository.GetAsync(user.UserName)).ReturnsAsync(user);
+        users.Setup(repository => repository.GetByIdAsync(user.Id)).ReturnsAsync(user);
+        users.Setup(repository => repository.CheckPasswordAsync(user, "password")).ReturnsAsync(true);
+        users.Setup(repository => repository.GetRolesAsync(user)).ReturnsAsync(roles);
+        var jwt = new Mock<IJwtService>();
+        jwt.Setup(service => service.GenerateToken(user, roles)).Returns("token-with-roles");
+        var refreshTokens = new Mock<IRefreshTokenRepository>();
+        refreshTokens
+            .Setup(repository => repository.RotateAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<DateTime>(),
+                It.IsAny<DateTime>()))
+            .ReturnsAsync(user.Id);
+        var sut = CreateManager(users.Object, jwt.Object, refreshTokens.Object);
+
+        var login = await sut.LoginAsync(user.UserName, "password");
+        var refresh = await sut.RefreshAsync("old-refresh");
+
+        Assert.Equal("token-with-roles", login.Value.AccessToken);
+        Assert.Equal("token-with-roles", refresh.Value.AccessToken);
+        jwt.Verify(service => service.GenerateToken(user, roles), Times.Exactly(2));
     }
 }

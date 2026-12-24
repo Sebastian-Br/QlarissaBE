@@ -63,6 +63,23 @@ public sealed class UserRepository(UserManager<Domain.QlarissaUser> userManager,
         return _identityUserManager.CheckPasswordAsync(user, password);
     }
 
+    public async Task<IReadOnlyList<string>> GetRolesAsync(Domain.QlarissaUser user)
+    {
+        var roles = await _identityUserManager.GetRolesAsync(user);
+        return [.. roles];
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> GetDisplayNamesAsync(IReadOnlyCollection<string> userIds, CancellationToken cancellationToken)
+    {
+        if (userIds.Count == 0)
+            return new Dictionary<string, string>();
+
+        return await _context.Users
+            .Where(user => userIds.Contains(user.Id))
+            .Select(user => new { user.Id, Name = user.DisplayName != "" ? user.DisplayName : user.UserName ?? string.Empty })
+            .ToDictionaryAsync(user => user.Id, user => user.Name, cancellationToken);
+    }
+
     public Task<bool> UsernameExistsAsync(string username, CancellationToken cancellationToken)
     {
         var normalizedName = _identityUserManager.NormalizeName(username);

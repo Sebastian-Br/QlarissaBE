@@ -1,6 +1,6 @@
 namespace Qlarissa.WebAPI.Models.Security.MarketData;
 
-public sealed class DailyPrice
+public sealed class DailyPrice : IMarketDataModel<DailyPrice, Domain.Securities.MarketData.DailyPrice>
 {
     public double Open { get; set; }
     public double Close { get; set; }

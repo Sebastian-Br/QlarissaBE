@@ -86,12 +86,73 @@ Incremental updates fetch only history after the stored `PriceHistoryLastDataPoi
 ## API errors
 
 Every error response written by the API is RFC 9457 `application/problem+json` (`type`, `title`, `status`, optional `detail`, `traceId`), produced by the built-in ProblemDetails services (see `ApiProblemDetails` and `Program.ConfigureRequestPipeline`):
-- Controller failures use `Problem(...)`; business/domain messages are in `detail`. Failed Application results are mapped by `ResultProblemExtensions.ToProblem` (unresolvable caller 401, missing entity 404, unreachable upstream 503, `no_new_history` 400, display-settings quota 409, anything else 400); multiple messages are joined with a newline (`\n`). Machine-relevant outcomes carry a stable `code` extension, currently only `no_new_history` (`POST /api/Security/Update`, status 400). Clients must not match on English `detail` text.
+- Controller failures use `Problem(...)`; business/domain messages are in `detail`. Failed Application results are mapped by `ResultProblemExtensions.ToProblem` (unresolvable caller 401, operation not allowed for the caller 403, missing entity 404, state conflict or concurrent change 409, unreachable upstream 503, `no_new_history` 400, display-settings quota 409, anything else including validation errors 400); multiple messages are joined with a newline (`\n`). Machine-relevant outcomes carry a stable `code` extension, currently only `no_new_history` (`POST /api/Security/Update`, status 400). Clients must not match on English `detail` text.
 - Request-shape validation (MVC model binding, data annotations and `IValidatableObject` on request DTOs) returns 400 `ValidationProblemDetails` with `errors: { field: [messages] }`. Business and persistence invariants stay in the Application/Infrastructure layers and surface as `detail`.
 - Unhandled exceptions (`UseExceptionHandler`) return 500 with a fixed, generic `detail`; exception details are only logged. Kestrel client errors (e.g. an oversized streamed body) keep their own status (413).
 - Bodiless framework responses (401/403 from authentication, 404/405 from routing, 413 display-settings size limit, 429 rate limit with `Retry-After`) get a problem body from `UseStatusCodePages`.
 - Every error under `/api` is `application/problem+json` regardless of the request's `Accept` header (e.g. `text/html`); successful responses keep normal content negotiation. Non-API endpoints such as the SignalR hub keep the framework's default negotiation.
 - Exception handling and status code pages run first, and CORS runs before any rejecting middleware, so browsers can read every error response.
+
+## User roles
+
+Roles are stored in the ASP.NET Identity tables and sent to the client as role claims in the access token (`ClaimTypes.Role`).
+The only role so far is `Reviewer` (`QlarissaRoles.Reviewer`): reviewers decide on data correction requests. Reviewer-only
+endpoints use the named authorization policy `QlarissaAuthorizationPolicies.Reviewer` (`[Authorize(Policy = "Reviewer")]`).
+
+The `SeedReviewerRole` migration creates the role row in `AspNetRoles`. There is no API to assign roles; assign one with SQL:
+
+```sql
+INSERT INTO AspNetUserRoles (UserId, RoleId)
+SELECT u.Id, r.Id
+FROM AspNetUsers u
+CROSS JOIN AspNetRoles r
+WHERE u.NormalizedUserName = UPPER('the-username') AND r.NormalizedName = 'REVIEWER';
+```
+
+To remove the role again:
+
+```sql
+DELETE ur
+FROM AspNetUserRoles ur
+JOIN AspNetUsers u ON u.Id = ur.UserId
+JOIN AspNetRoles r ON r.Id = ur.RoleId
+WHERE u.NormalizedUserName = UPPER('the-username') AND r.NormalizedName = 'REVIEWER';
+```
+
+The roles are read when an access token is issued, so a change takes effect at the user's next login or token refresh
+(at most `Jwt:AccessTokenLifetimeMinutes` later); tokens issued before the change keep their old roles until they expire.
+
+## Data correction requests
+
+Users report incorrect, missing or superfluous market data (daily prices, dividend payouts, splits) of a security in a
+correction request; reviewers decide on them. The rules live in `DataCorrectionRules`, the use cases in `DataCorrectionManager`.
+Approving a request only records the decision; the fix is not applied to the market data yet.
+
+- **API:** `api/DataCorrection/...` (authenticated; JSON in camelCase, enums as camelCase strings such as `approvedWithChanges`).
+  `List`, `Get?id=`, `ActivityStamp?id=` (cheap poll), `UpdateSummary` (the caller's own requests with news), `Create`,
+  `AddMessage?id=`, `AddRevision?id=`, `Withdraw?id=` (requester), `Upvote?id=`, `RemoveUpvote?id=`, `MarkSeen?id=`, and
+  for reviewers only (403 otherwise) `SetFixCandidate?id=&revisionNumber=`, `ClearFixCandidate?id=`, `Approve?id=`,
+  `Reject?id=`. Bodies and details carrying market data are polymorphic by `kind` (`dailyPrice`, `dividendPayout`,
+  `split`). The disputed data point is identified by security, kind and date (`dataPointDate`); correction payloads
+  carry no data point ids. Proposals may change the date (for example to correct a split's date). Errors are
+  ProblemDetails: 400 invalid input, 403 not allowed, 404 unknown request or security, 409 closed request or concurrent
+  change.
+
+- **Message length:** `DataCorrection:MaxMessageLength` in `appsettings.json` (default 1000, allowed 1–4000; validated at
+  startup) limits messages, closing messages and rejection reasons. The length is counted after trimming.
+- **Snapshots:** the original data point is copied from the stored market data when the request is opened; it and each
+  revision's proposed data are stored as copied columns, never as references to the live market data rows.
+- **Concurrency:** revisions, the fix candidate and decisions (approve, reject, withdraw) update the request row and are
+  checked against its `RowVersion` (SQL Server rowversion); they fail with 409 Conflict if someone else saved such a change
+  in between. Messages and upvotes never update the request row: a message only inserts its row and moves the activity
+  fields (stored separately in `SecurityDataCorrectionActivities`, only ever forward) while holding an update lock on the
+  request row, so it cannot slip in after a decision closed the request. Posting a message therefore never conflicts and
+  never makes a concurrent change fail. Messages are ordered by the server's UTC arrival time (`CreatedAt`, then `Id`).
+- **Deleting a user:** SQL Server does not allow several cascade paths from `AspNetUsers` to the correction tables, so the
+  foreign keys do not cascade. Before deleting a user, call `IDataCorrectionRepository.DeleteUserDataAsync(userId)` in the
+  same transaction as the deletion. It removes the user's messages, upvotes and view records, and sets their user Id to
+  NULL on requests and revisions, which are kept and shown as by a deleted user. There is no user-deletion flow in the
+  API yet; whoever adds one must call this operation. Deleting a user with SQL needs the same steps.
 
 ## TODO:
 
