@@ -30,6 +30,15 @@ public interface IUserRepository
     /// <returns>True if the password is correct. False otherwise.</returns>
     Task<bool> CheckPasswordAsync(QlarissaUser user, string password);
 
+    /// <summary>Gets the names of the roles the user is assigned to (for example <see cref="QlarissaRoles.Reviewer"/>).</summary>
+    Task<IReadOnlyList<string>> GetRolesAsync(QlarissaUser user);
+
+    /// <summary>
+    /// Gets the display name of each existing user (or the user name, if no display name is set), by user Id.
+    /// Ids of users that do not exist are left out.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, string>> GetDisplayNamesAsync(IReadOnlyCollection<string> userIds, CancellationToken cancellationToken);
+
     /// <summary>
     /// Checks if a username already exists in the system.
     /// </summary>

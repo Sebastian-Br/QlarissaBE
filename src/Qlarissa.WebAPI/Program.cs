@@ -38,6 +38,7 @@ public class Program
         services.AddMarketData(configuration);
         services.AddApiControllers();
         services.AddQlarissaAuthentication(configuration);
+        services.AddQlarissaAuthorization();
         services.AddFrontendCors(configuration);
     }
 

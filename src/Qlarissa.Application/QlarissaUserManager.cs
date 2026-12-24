@@ -40,7 +40,17 @@ public class QlarissaUserManager(
             HashRefreshToken(refreshToken),
             now,
             now.AddDays(_authTokenOptions.RefreshTokenLifetimeDays));
-        return new AuthenticationSession(_jwtService.GenerateToken(user), refreshToken);
+        return new AuthenticationSession(await GenerateAccessTokenAsync(user), refreshToken);
+    }
+
+    /// <summary>
+    /// The access token carries the user's current roles. Role changes therefore take effect when the next access token is
+    /// issued (at the next login or token refresh).
+    /// </summary>
+    private async Task<string> GenerateAccessTokenAsync(QlarissaUser user)
+    {
+        var roles = await _userRepository.GetRolesAsync(user);
+        return _jwtService.GenerateToken(user, roles);
     }
 
     public async Task<Result> RegisterAsync(string username, string email, int displayCurrencyId, string password)
@@ -89,7 +99,7 @@ public class QlarissaUserManager(
         if (user is null)
             return Result.Fail("The refresh session is invalid or expired.");
 
-        return Result.Ok(new AuthenticationSession(_jwtService.GenerateToken(user), replacementToken));
+        return Result.Ok(new AuthenticationSession(await GenerateAccessTokenAsync(user), replacementToken));
     }
 
     public Task RevokeRefreshTokenAsync(string refreshToken)

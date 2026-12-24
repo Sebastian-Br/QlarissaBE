@@ -19,8 +19,8 @@ public sealed class ETF : PubliclyTradedSecurityBase
     {
         ETF etf = new();
         FromDomainEntity(domainEntity, etf);
-        etf.DistributionEvents = domainEntity.DistributionEvents.Select(DividendPayout.FromDomainEntity).ToList();
-        etf.Splits = domainEntity.Splits.Select(Split.FromDomainEntity).ToList();
+        etf.DistributionEvents = domainEntity.DistributionEvents.Select(DividendPayout.FromDomain).ToList();
+        etf.Splits = domainEntity.Splits.Select(Split.FromDomain).ToList();
         etf.ISIN = domainEntity.ISIN;
         etf.NetExpenseRatio = domainEntity.NetExpenseRatio;
         etf.DividendYield = domainEntity.DividendYield;

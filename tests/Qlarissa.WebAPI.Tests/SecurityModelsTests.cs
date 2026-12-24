@@ -16,7 +16,7 @@ public class SecurityModelsTests
             Date = new DateOnly(2022, 8, 30)
         };
 
-        var apiModel = Models.Security.MarketData.DailyPrice.FromDomainEntity(domainEntity);
+        var apiModel = Models.Security.MarketData.DailyPrice.FromDomain(domainEntity);
 
         Assert.NotNull(apiModel);
         Assert.Equal(domainEntity.Open, apiModel.Open);
@@ -30,7 +30,7 @@ public class SecurityModelsTests
     [Fact]
     public void DailyPrice_SerializedJson_HasNoId()
     {
-        var apiModel = Models.Security.MarketData.DailyPrice.FromDomainEntity(new Domain.Securities.MarketData.DailyPrice
+        var apiModel = Models.Security.MarketData.DailyPrice.FromDomain(new Domain.Securities.MarketData.DailyPrice
         {
             Open = 1,
             Close = 2,
@@ -59,7 +59,7 @@ public class SecurityModelsTests
             PayoutAmount = 1.2
         };
 
-        var apiModel = Models.Security.MarketData.DividendPayout.FromDomainEntity(domainEntity);
+        var apiModel = Models.Security.MarketData.DividendPayout.FromDomain(domainEntity);
 
         Assert.NotNull(apiModel);
         Assert.Equal(domainEntity.Id, apiModel.Id);
@@ -77,7 +77,7 @@ public class SecurityModelsTests
             SplitRatio = 2.0
         };
 
-        var apiModel = Models.Security.MarketData.Split.FromDomainEntity(domainEntity);
+        var apiModel = Models.Security.MarketData.Split.FromDomain(domainEntity);
 
         Assert.NotNull(apiModel);
         Assert.Equal(domainEntity.Id, apiModel.Id);

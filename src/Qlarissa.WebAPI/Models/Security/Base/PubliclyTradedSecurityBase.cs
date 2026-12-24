@@ -26,7 +26,7 @@ public abstract class PubliclyTradedSecurityBase : SecurityBase
         webApiModel.Price = domainEntity.Price;
         webApiModel.PriceLastUpdatedTime = domainEntity.PriceLastUpdatedTime;
         webApiModel.LastUpdatedTimeUtc = domainEntity.LastUpdatedTimeUtc;
-        webApiModel.PriceHistory = domainEntity.PriceHistory.Select(DailyPrice.FromDomainEntity).ToList();
+        webApiModel.PriceHistory = domainEntity.PriceHistory.Select(DailyPrice.FromDomain).ToList();
         webApiModel.PriceHistoryAsTotalReturns = domainEntity.PriceHistoryAsTotalReturns.Select(TotalReturnPoint.FromDomainEntity).ToList();
     }
 

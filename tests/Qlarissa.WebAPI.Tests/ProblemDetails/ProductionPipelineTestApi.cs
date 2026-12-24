@@ -17,6 +17,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Settings;
+using Qlarissa.WebAPI.Authentication;
 using Qlarissa.WebAPI.Controllers;
 
 namespace Qlarissa.WebAPI.Tests;
@@ -29,6 +30,7 @@ internal sealed class ProductionPipelineTestApi : IAsyncDisposable
 {
     public const string Origin = "https://frontend.example";
     public const string UserHeader = "X-Test-User";
+    public const string RolesHeader = "X-Test-Roles";
     public const string ThrowHeader = "X-Test-Throw-During-Authentication";
     public const string HtmlOnly = "text/html";
     public const string SyncPath = "/api/Settings/SyncDisplaySettings";
@@ -39,6 +41,7 @@ internal sealed class ProductionPipelineTestApi : IAsyncDisposable
     public Mock<ISettingsManager> Settings { get; } = new();
     public Mock<ISecurityManager> Securities { get; } = new();
     public Mock<IQlarissaUserManager> Users { get; } = new();
+    public Mock<IDataCorrectionManager> DataCorrections { get; } = new();
     public HttpClient Client { get; private set; } = null!;
 
     public ProductionPipelineTestApi() =>
@@ -61,9 +64,11 @@ internal sealed class ProductionPipelineTestApi : IAsyncDisposable
         builder.Services.AddSingleton(Settings.Object);
         builder.Services.AddSingleton(Securities.Object);
         builder.Services.AddSingleton(Users.Object);
+        builder.Services.AddSingleton(DataCorrections.Object);
+        builder.Services.AddSingleton(new DataCorrectionOptions { MaxMessageLength = 1000 });
         builder.Services.AddAuthentication("Test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
-        builder.Services.AddAuthorization();
+        builder.Services.AddAuthorization(QlarissaAuthorizationPolicies.AddPolicies);
         builder.Services.AddFrontendCors(builder.Configuration);
         builder.Services.AddDisplaySettingsRateLimiting();
         builder.Services.AddSignalR();
@@ -81,13 +86,16 @@ internal sealed class ProductionPipelineTestApi : IAsyncDisposable
         return this;
     }
 
-    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? json = null, bool authenticated = true, string? accept = null)
+    /// <param name="roles">Roles of the authenticated test user (for example the Reviewer role).</param>
+    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? json = null, bool authenticated = true, string? accept = null, params string[] roles)
     {
         var request = new HttpRequestMessage(method, path);
         if (json is not null)
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         if (authenticated)
             request.Headers.Add(UserHeader, "user-1");
+        if (roles.Length > 0)
+            request.Headers.Add(RolesHeader, string.Join(',', roles));
         if (accept is not null)
             request.Headers.TryAddWithoutValidation("Accept", accept);
         return Client.SendAsync(request);
@@ -145,7 +153,10 @@ internal sealed class ProductionPipelineTestApi : IAsyncDisposable
             if (!Request.Headers.TryGetValue(UserHeader, out var userId))
                 return Task.FromResult(AuthenticateResult.NoResult());
 
-            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], Scheme.Name));
+            List<Claim> claims = [new Claim(ClaimTypes.NameIdentifier, userId.ToString())];
+            if (Request.Headers.TryGetValue(RolesHeader, out var roles))
+                claims.AddRange(roles.ToString().Split(',').Select(role => new Claim(ClaimTypes.Role, role)));
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
         }
 

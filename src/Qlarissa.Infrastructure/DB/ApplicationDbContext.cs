@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Qlarissa.Infrastructure.DB.Entities;
+using Qlarissa.Infrastructure.DB.Entities.DataCorrections;
 using Qlarissa.Infrastructure.DB.Entities.MarketData;
 using Qlarissa.Infrastructure.DB.Entities.Settings;
 using Qlarissa.Infrastructure.DB.Entities.Settings.Graph;
@@ -28,6 +29,9 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<RefreshTokenSession> RefreshTokenSessions { get; set; }
     public DbSet<SecurityGraphSettings> SecurityGraphSettings { get; set; }
     public DbSet<DividendPayoutGraphSettings> DividendPayoutGraphSettings { get; set; }
+    public DbSet<SecurityDataCorrectionRequest> SecurityDataCorrectionRequests { get; set; }
+    public DbSet<CorrectionRequestSeenState> SecurityDataCorrectionSeenStates { get; set; }
+
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

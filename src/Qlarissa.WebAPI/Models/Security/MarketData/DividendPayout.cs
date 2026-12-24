@@ -8,13 +8,23 @@ public sealed class DividendPayout
 
     public double PayoutAmount { get; set; }
 
-    public static DividendPayout FromDomainEntity(Domain.Securities.MarketData.DividendPayout domainEntity)
+    public static DividendPayout FromDomain(Domain.Securities.MarketData.DividendPayout domainEntity)
     {
         return new DividendPayout
         {
             Id = domainEntity.Id,
             PayoutDate = domainEntity.PayoutDate,
             PayoutAmount = domainEntity.PayoutAmount
+        };
+    }
+
+    public Domain.Securities.MarketData.DividendPayout ToDomain()
+    {
+        return new Domain.Securities.MarketData.DividendPayout
+        {
+            Id = Id,
+            PayoutDate = PayoutDate,
+            PayoutAmount = PayoutAmount
         };
     }
 }

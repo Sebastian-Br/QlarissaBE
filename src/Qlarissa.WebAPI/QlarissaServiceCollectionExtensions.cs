@@ -88,6 +88,12 @@ public static class QlarissaServiceCollectionExtensions
         services.AddScoped<ISettingsRepository, SettingsRepository>();
         services.AddScoped<Application.Interfaces.ISettingsManager, Application.SettingsManager>();
 
+        services.AddValidatedOptions<DataCorrectionOptions>(configuration, DataCorrectionOptions.SectionName,
+            options => options.IsValid,
+            $"DataCorrection:MaxMessageLength must be between 1 and {DataCorrectionOptions.LargestAllowedMaxMessageLength}.");
+        services.AddScoped<IDataCorrectionRepository, DataCorrectionRepository>();
+        services.AddScoped<Application.Interfaces.IDataCorrectionManager, Application.DataCorrectionManager>();
+
         return services;
     }
 

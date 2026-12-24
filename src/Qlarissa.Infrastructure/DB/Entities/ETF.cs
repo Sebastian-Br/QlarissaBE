@@ -18,8 +18,8 @@ public sealed class ETF : PubliclyTradedSecurityBase
         dbEntity.ISIN = domainEntity.ISIN;
         dbEntity.NetExpenseRatio = domainEntity.NetExpenseRatio;
         dbEntity.DividendYield = domainEntity.DividendYield;
-        dbEntity.DividendPayouts = domainEntity.DistributionEvents.OrderBy(x => x.PayoutDate).Select(x => DividendPayout.FromDomainEntity(x, domainEntity)).ToList();
-        dbEntity.Splits = domainEntity.Splits.OrderBy(x => x.Date).Select(x => Split.FromDomainEntity(x, domainEntity)).ToList();
+        dbEntity.DividendPayouts = domainEntity.DistributionEvents.OrderBy(x => x.PayoutDate).Select(x => DividendPayout.FromDomain(x, domainEntity.Id)).ToList();
+        dbEntity.Splits = domainEntity.Splits.OrderBy(x => x.Date).Select(x => Split.FromDomain(x, domainEntity.Id)).ToList();
         return dbEntity;
     }
 
@@ -30,8 +30,8 @@ public sealed class ETF : PubliclyTradedSecurityBase
         domainEntity.ISIN = ISIN;
         domainEntity.NetExpenseRatio = NetExpenseRatio;
         domainEntity.DividendYield = DividendYield;
-        domainEntity.DistributionEvents = DividendPayouts.OrderBy(x => x.PayoutDate).Select(DividendPayout.ToDomainEntity).ToList();
-        domainEntity.Splits = Splits.OrderBy(x => x.Date).Select(Split.ToDomainEntity).ToList();
+        domainEntity.DistributionEvents = DividendPayouts.OrderBy(x => x.PayoutDate).Select(x => x.ToDomain()).ToList();
+        domainEntity.Splits = Splits.OrderBy(x => x.Date).Select(x => x.ToDomain()).ToList();
         return domainEntity;
     }
 

@@ -39,6 +39,15 @@ public class ResultProblemExtensionsTests
         ToProblem(Result.Fail(new DisplaySettingsQuotaExceededError(3000)), out var quotaStatus);
         Assert.Equal(StatusCodes.Status409Conflict, quotaStatus);
 
+        ToProblem(Result.Fail(new ForbiddenError("Only reviewers can do this.")), out var forbiddenStatus);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbiddenStatus);
+
+        ToProblem(Result.Fail(new ConflictError("The request is already closed.")), out var conflictStatus);
+        Assert.Equal(StatusCodes.Status409Conflict, conflictStatus);
+
+        ToProblem(Result.Fail(new ValidationError("The message must not be empty.")), out var validationStatus);
+        Assert.Equal(StatusCodes.Status400BadRequest, validationStatus);
+
         var other = ToProblem(Result.Fail("something else"), out var otherStatus);
         Assert.Equal(StatusCodes.Status400BadRequest, otherStatus);
         Assert.DoesNotContain(ApiProblemDetails.CodeExtension, other.Extensions.Keys);

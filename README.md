@@ -86,12 +86,113 @@ Incremental updates fetch only history after the stored `PriceHistoryLastDataPoi
 ## API errors
 
 Every error response written by the API is RFC 9457 `application/problem+json` (`type`, `title`, `status`, optional `detail`, `traceId`), produced by the built-in ProblemDetails services (see `ApiProblemDetails` and `Program.ConfigureRequestPipeline`):
-- Controller failures use `Problem(...)`; business/domain messages are in `detail`. Failed Application results are mapped by `ResultProblemExtensions.ToProblem` (unresolvable caller 401, missing entity 404, unreachable upstream 503, `no_new_history` 400, display-settings quota 409, anything else 400); multiple messages are joined with a newline (`\n`). Machine-relevant outcomes carry a stable `code` extension, currently only `no_new_history` (`POST /api/Security/Update`, status 400). Clients must not match on English `detail` text.
+- Controller failures use `Problem(...)`; business/domain messages are in `detail`. Failed Application results are mapped by `ResultProblemExtensions.ToProblem` (unresolvable caller 401, operation not allowed for the caller 403, missing entity 404, state conflict or concurrent change 409, unreachable upstream 503, `no_new_history` 400, display-settings quota 409, anything else including validation errors 400); multiple messages are joined with a newline (`\n`). Machine-relevant outcomes carry a stable `code` extension, currently only `no_new_history` (`POST /api/Security/Update`, status 400). Clients must not match on English `detail` text.
 - Request-shape validation (MVC model binding, data annotations and `IValidatableObject` on request DTOs) returns 400 `ValidationProblemDetails` with `errors: { field: [messages] }`. Business and persistence invariants stay in the Application/Infrastructure layers and surface as `detail`.
 - Unhandled exceptions (`UseExceptionHandler`) return 500 with a fixed, generic `detail`; exception details are only logged. Kestrel client errors (e.g. an oversized streamed body) keep their own status (413).
 - Bodiless framework responses (401/403 from authentication, 404/405 from routing, 413 display-settings size limit, 429 rate limit with `Retry-After`) get a problem body from `UseStatusCodePages`.
 - Every error under `/api` is `application/problem+json` regardless of the request's `Accept` header (e.g. `text/html`); successful responses keep normal content negotiation. Non-API endpoints such as the SignalR hub keep the framework's default negotiation.
 - Exception handling and status code pages run first, and CORS runs before any rejecting middleware, so browsers can read every error response.
+
+## User roles
+
+Roles are stored in the ASP.NET Identity tables and sent to the client as role claims in the access token (`ClaimTypes.Role`).
+The only role so far is `Reviewer` (`QlarissaRoles.Reviewer`): reviewers decide on data correction requests. Reviewer-only
+endpoints use the named authorization policy `QlarissaAuthorizationPolicies.Reviewer` (`[Authorize(Policy = "Reviewer")]`).
+
+The `SeedReviewerRole` migration creates the role row in `AspNetRoles`. There is no API to assign roles; assign one with SQL:
+
+```sql
+INSERT INTO AspNetUserRoles (UserId, RoleId)
+SELECT u.Id, r.Id
+FROM AspNetUsers u
+CROSS JOIN AspNetRoles r
+WHERE u.NormalizedUserName = UPPER('the-username') AND r.NormalizedName = 'REVIEWER';
+```
+
+To remove the role again:
+
+```sql
+DELETE ur
+FROM AspNetUserRoles ur
+JOIN AspNetUsers u ON u.Id = ur.UserId
+JOIN AspNetRoles r ON r.Id = ur.RoleId
+WHERE u.NormalizedUserName = UPPER('the-username') AND r.NormalizedName = 'REVIEWER';
+```
+
+The roles are read when an access token is issued, so a change takes effect at the user's next login or token refresh
+(at most `Jwt:AccessTokenLifetimeMinutes` later); tokens issued before the change keep their old roles until they expire.
+
+## Data correction requests
+
+Users report incorrect, missing or superfluous market data (daily prices, dividend payouts, splits) of a security in a
+correction request; reviewers decide on them. The rules live in `DataCorrectionRules`, the use cases in `DataCorrectionManager`.
+Approving a request applies the chosen revision to the stored market data (`DataCorrectionApplier`, see below).
+
+- **API:** `api/DataCorrection/...` (authenticated; JSON in camelCase, enums as camelCase strings such as `approvedWithChanges`).
+  `List`, `Get?id=`, `ActivityStamp?id=` (cheap poll of one request), `ListStamp` (cheap poll of the whole list:
+  `requestCount` and `lastActivityAt`), `UpdateSummary` (header notifications, see below), `Settings`
+  (`maxMessageLength`, for the counter when opening a request), `Create`,
+  `AddMessage?id=`, `AddRevision?id=`, `Withdraw?id=` (requester), `Upvote?id=`, `RemoveUpvote?id=`, `MarkSeen?id=`, and
+  for reviewers only (403 otherwise) `SetFixCandidate?id=&revisionNumber=`, `ClearFixCandidate?id=`, `Approve?id=`,
+  `Reject?id=`. Bodies and details carrying market data are polymorphic by `kind` (`dailyPrice`, `dividendPayout`,
+  `split`). The disputed data point is identified by security, kind and date (`dataPointDate`); correction payloads
+  carry no data point ids. Proposals may change the date (for example to correct a split's date). Errors are
+  ProblemDetails: 400 invalid input, 403 not allowed, 404 unknown request or security, 409 closed request or concurrent
+  change.
+- **Missing data points:** a request (or a later revision) that adds a data point is rejected with 400 if the security
+  already has a stored data point of that kind at the proposed date ("Report it as a correction (update) instead.").
+  ETF dividend payouts are looked up in the ETF's distribution events. For pending additions, the details carry
+  `storedDataPointDates` for users who may revise, so the client can show the same message inline.
+- **Last stored day:** corrections must not affect days after the security's last stored day (`PriceHistoryLastDataPointDate`,
+  its last persisted daily price), for every kind and operation: neither the reported data point's date nor any proposed
+  date may be later. This is checked on create, on every revision and again at approval (400). The incremental updates
+  fetch only the days after that day, so a correction never overlaps incoming data. Pending details carry
+  `lastStoredDate` so the client can show the same message inline.
+- **Applying on approval:** `Approve` applies the chosen revision and stores the decision in one database transaction
+  (`DataCorrectionRepository.SaveApprovalAsync`): the request is only stored as approved if the correction was applied,
+  and nothing changes otherwise. Daily prices, payouts (ETF distributions included) and splits are identified by security
+  and date: an addition inserts a row, an update overwrites the row's values (moving its date if the proposal changes it;
+  a moved date onto an existing row fails), a deletion removes the row. Entered values are on the current split-adjusted
+  basis (the same as the charts) and are stored as they are. Stored prices and payouts are split-adjusted, so a split
+  correction rescales the history: every price (open, high, low, close, average) and payout before a date is multiplied by
+  the undone split's ratio and divided by the applied split's ratio (adding a split divides the rows before its date,
+  deleting it multiplies them back, a new ratio rescales by new/old, a moved date only changes the rows between the two
+  dates). This is the same rule as `IncrementalHistoryUpdater.AdjustStoredHistoryForNewSplit`, implemented separately in
+  `DataCorrectionApplier` so the automatic-update code stays untouched. `SecurityHistoryValidator` checks the corrected
+  history before it is saved. `PriceHistoryLastDataPointDate` is not changed by corrections.
+- **Stale requests:** each revision stores its base data: the stored data point it was made against (revision 1: the
+  original). Approval fails with 409 if the stored data point differs from the approved revision's base (for example
+  after a split rescaled it), no longer exists, or a data point to add or a moved date's target is stored by now; the
+  details report this per revision (`problem`) for pending requests. To make a stale request approvable, a reviewer (or
+  the requester) adds a revision: it is based on the current stored values.
+- **Double approvals and automatic updates:** approval holds the same in-process per-security lock as
+  `SecurityManager.UpdateSecurityAsync` (`ISecurityUpdateLock`), and inside the transaction an update lock on the
+  security row (`SecurityRowLock`, `UPDLOCK`), which the automatic update (`SecurityRepository.UpdateSecurityAsync`) now
+  takes as well. A second approval of the same request waits, then finds it no longer pending (409); a concurrent reject
+  or withdrawal is caught by the request's `RowVersion` (409). The correction is therefore applied at most once.
+- **Caches:** after the commit, all cache entries of the security are removed by its tag (`Tag.Security(id)`: full,
+  total return and basic entries). Watchlists and their previous close are queried live (ordered by date, so inserted or
+  moved days are handled); live prices are not derived from the stored history.
+- **Notifications:** `UpdateSummary` returns `updatedOwnRequestIds` (the caller's own requests with activity by others
+  since they last viewed them; upvotes don't count) and, for reviewers only, `unseenPendingRequestIds` (pending requests
+  of other users that the reviewer has never viewed). `notificationCount` is the sum. Viewing a request (`MarkSeen`)
+  clears both.
+
+- **Message length:** `DataCorrection:MaxMessageLength` in `appsettings.json` (default 1000, allowed 1–4000; validated at
+  startup) limits messages, closing messages and rejection reasons. The length is counted after trimming.
+- **Snapshots:** the original data point is copied from the stored market data when the request is opened; it and each
+  revision's proposed data are stored as copied columns, never as references to the live market data rows.
+- **Concurrency:** revisions, the fix candidate and decisions (approve, reject, withdraw) update the request row and are
+  checked against its `RowVersion` (SQL Server rowversion); they fail with 409 Conflict if someone else saved such a change
+  in between. Messages and upvotes never update the request row: a message only inserts its row and moves the activity
+  fields (stored separately in `SecurityDataCorrectionActivities`, only ever forward) while holding an update lock on the
+  request row, so it cannot slip in after a decision closed the request. Posting a message therefore never conflicts and
+  never makes a concurrent change fail. Messages are ordered by the server's UTC arrival time (`CreatedAt`, then `Id`).
+- **Deleting a user:** SQL Server does not allow several cascade paths from `AspNetUsers` to the correction tables, so the
+  foreign keys do not cascade. Before deleting a user, call `IDataCorrectionRepository.DeleteUserDataAsync(userId)` in the
+  same transaction as the deletion. It removes the user's messages, upvotes and view records, and sets their user Id to
+  NULL on requests and revisions, which are kept and shown as by a deleted user. There is no user-deletion flow in the
+  API yet; whoever adds one must call this operation. Deleting a user with SQL needs the same steps.
 
 ## TODO:
 

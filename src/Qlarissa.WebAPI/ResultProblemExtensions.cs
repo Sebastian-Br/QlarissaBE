@@ -20,9 +20,10 @@ public static class ResultProblemExtensions
         string.Join(MessageSeparator, result.Errors.Select(error => error.Message));
 
     /// <summary>
-    /// 401 when the caller is not a known user, 404 when the entity does not exist, 503 when an upstream is unreachable,
-    /// 400 with code "no_new_history" when the upstream had nothing newer, 409 when the display settings quota
-    /// would be exceeded, and 400 for every other failure.
+    /// 401 when the caller is not a known user, 403 when the caller may not perform the operation, 404 when the entity does
+    /// not exist, 409 when the entity's state does not allow the operation or it was changed concurrently, 503 when an
+    /// upstream is unreachable, 400 with code "no_new_history" when the upstream had nothing newer, 409 when the display
+    /// settings quota would be exceeded, and 400 for every other failure (including validation errors).
     /// </summary>
     public static ObjectResult ToProblem(this ControllerBase controller, ResultBase result)
     {
@@ -32,8 +33,12 @@ public static class ResultProblemExtensions
         var detail = result.JoinMessages();
         if (result.HasError<UnauthenticatedError>())
             return controller.Problem(detail, statusCode: StatusCodes.Status401Unauthorized);
+        if (result.HasError<ForbiddenError>())
+            return controller.Problem(detail, statusCode: StatusCodes.Status403Forbidden);
         if (result.HasError<NotFoundError>())
             return controller.Problem(detail, statusCode: StatusCodes.Status404NotFound);
+        if (result.HasError<ConflictError>())
+            return controller.Problem(detail, statusCode: StatusCodes.Status409Conflict);
         if (result.HasError<NetworkUnavailableError>())
             return controller.Problem(detail, statusCode: StatusCodes.Status503ServiceUnavailable);
         if (result.HasError<NoNewHistoryError>())
