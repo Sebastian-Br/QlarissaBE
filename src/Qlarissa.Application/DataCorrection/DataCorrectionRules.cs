@@ -14,7 +14,8 @@ namespace Qlarissa.Application.DataCorrection;
 /// <see cref="ValidationError"/>; a failed operation leaves the request unchanged.
 /// The original data point and each revision's proposed data are stored as copies, so later changes to the live market
 /// data or to the caller's objects do not alter a request's history.
-/// Approving a request only records the decision; applying the fix to the market data is not part of this class.
+/// Approving a request records the decision; DataCorrectionApplier applies the approved revision to the stored market data,
+/// and the repository stores both in one transaction.
 /// The maximum message length is configuration and is checked by the caller.
 /// </remarks>
 public static class DataCorrectionRules
@@ -50,7 +51,7 @@ public static class DataCorrectionRules
         newRequest.OpenedAt = now;
         newRequest.Status = CorrectionStatus.Pending;
         newRequest.Original = original is null ? null : CopyOf(original);
-        AppendRevision(newRequest, requesterUserId, operation, proposedData, now);
+        AppendRevision(newRequest, requesterUserId, operation, proposedData, original, now);
         AppendMessage(newRequest, requesterUserId, explanationResult.Value, now);
         RecordActivity(newRequest, requesterUserId, now);
         return Result.Ok();
@@ -76,6 +77,8 @@ public static class DataCorrectionRules
 
     /// <summary>
     /// Appends a new revision of the suggested fix. Only the requester or a reviewer may do this while the request is pending.
+    /// This overload assumes that the stored data point still equals the request's original; use the overload with
+    /// currentStoredData when the stored data may have changed since the request was opened.
     /// </summary>
     /// <param name="proposedData">The proposed data point; must be null for a Delete operation.</param>
     public static Result<CorrectionRevision<TData>> AddRevision<TData>(
@@ -85,16 +88,45 @@ public static class DataCorrectionRules
         CorrectionOperation operation,
         TData? proposedData,
         DateTime now)
+        where TData : class =>
+        AddRevision(request, userId, isReviewer, operation, proposedData, request.Original, now);
+
+    /// <summary>
+    /// Appends a new revision of the suggested fix. Only the requester or a reviewer may do this while the request is pending.
+    /// The revision is made against the currently stored data point (its base): for a correction of an existing data point,
+    /// the proposal must differ from it, and the revision can only be approved while the stored data point still equals it.
+    /// This is how a request whose stored data changed after it was opened (for example rescaled by a new split) becomes
+    /// approvable again: someone revises it against the current values.
+    /// </summary>
+    /// <param name="proposedData">The proposed data point; must be null for a Delete operation.</param>
+    /// <param name="currentStoredData">
+    /// The data point currently stored at the request's data point date; null if there is none. Ignored for requests about a
+    /// missing data point.
+    /// </param>
+    public static Result<CorrectionRevision<TData>> AddRevision<TData>(
+        SecurityDataCorrectionRequest<TData> request,
+        string userId,
+        bool isReviewer,
+        CorrectionOperation operation,
+        TData? proposedData,
+        TData? currentStoredData,
+        DateTime now)
         where TData : class
     {
         if (CheckCanRevise(request, userId, isReviewer) is Error permissionError)
             return Result.Fail(permissionError);
 
-        var proposalResult = CheckProposal(request.Original, operation, proposedData, now);
+        var isCorrectionOfStoredData = request.Original is not null;
+        if (isCorrectionOfStoredData && currentStoredData is null)
+            return Result.Fail(new ConflictError(
+                $"The disputed data point of {request.DataPointDate:yyyy-MM-dd} is no longer stored, so the request cannot be revised. Reject it instead."));
+
+        var baseData = isCorrectionOfStoredData ? currentStoredData : null;
+        var proposalResult = CheckProposal(baseData, operation, proposedData, now);
         if (proposalResult.IsFailed)
             return proposalResult.ToResult<CorrectionRevision<TData>>();
 
-        var revision = AppendRevision(request, userId, operation, proposedData, now);
+        var revision = AppendRevision(request, userId, operation, proposedData, baseData, now);
         RecordActivity(request, userId, now);
         return revision;
     }
@@ -362,7 +394,7 @@ public static class DataCorrectionRules
     }
 
     /// <summary>Compares the market data values and ignores the Id, which has no meaning in a snapshot.</summary>
-    private static bool HasSameValues(object proposedData, object originalData) => proposedData switch
+    internal static bool HasSameValues(object proposedData, object originalData) => proposedData switch
     {
         DailyPrice proposed => originalData is DailyPrice original
             && proposed.Date == original.Date
@@ -381,7 +413,7 @@ public static class DataCorrectionRules
     };
 
     /// <summary>Copies the market data values so the request does not share an object with the caller. The Id is not copied.</summary>
-    private static TData CopyOf<TData>(TData data)
+    internal static TData CopyOf<TData>(TData data)
         where TData : class
     {
         object copy = data switch
@@ -419,6 +451,7 @@ public static class DataCorrectionRules
         string authorUserId,
         CorrectionOperation operation,
         TData? proposedData,
+        TData? baseData,
         DateTime now)
         where TData : class
     {
@@ -431,6 +464,7 @@ public static class DataCorrectionRules
             CreatedAt = now,
             Operation = operation,
             ProposedData = proposedData is null ? null : CopyOf(proposedData),
+            BaseData = baseData is null ? null : CopyOf(baseData),
         };
         request.Revisions.Add(revision);
         return revision;

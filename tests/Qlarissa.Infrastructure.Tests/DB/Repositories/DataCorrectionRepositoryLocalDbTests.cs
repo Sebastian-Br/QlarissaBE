@@ -5,8 +5,11 @@ using Qlarissa.Application.DataCorrection;
 using Qlarissa.Application.Models;
 using Qlarissa.Domain.Securities.DataCorrection;
 using Qlarissa.Domain.Securities.MarketData;
+using Qlarissa.Infrastructure.DB;
 using Qlarissa.Infrastructure.DB.Entities;
 using Qlarissa.Infrastructure.DB.Repositories;
+using ZiggyCreatures.Caching.Fusion;
+using StoredRows = Qlarissa.Infrastructure.DB.Entities.MarketData;
 
 namespace Qlarissa.Infrastructure.Tests.DB.Repositories;
 
@@ -23,6 +26,10 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
     private static DailyPrice StoredPrice() => new() { Date = PriceDate, Open = 10, High = 12, Low = 9, Close = 11, Average = 9.2 };
 
     private static DailyPrice RequestersFix() => new() { Date = PriceDate, Open = 10, High = 12, Low = 9, Close = 11, Average = 10.5 };
+
+    private readonly FusionCache _cache = new(new FusionCacheOptions());
+
+    private DataCorrectionRepository NewRepository(ApplicationDbContext context) => new(context, _cache);
 
     private async Task<int> SeedAsync()
     {
@@ -45,6 +52,45 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         return stock.Id;
     }
 
+    /// <summary>
+    /// Seeds the stored history the correction tests approve against: a daily price on <see cref="PriceDate"/> (the one
+    /// <see cref="OpenDailyPriceRequestAsync"/> reports) and on the two days before, a payout of 2 on the first day, and the
+    /// last stored day.
+    /// </summary>
+    private async Task SeedHistoryAsync(int securityId)
+    {
+        await using var context = NewContext();
+        foreach (var date in new[] { PriceDate.AddDays(-2), PriceDate.AddDays(-1) })
+            context.DailyPrices.Add(new StoredRows.DailyPrice { SecurityId = securityId, Date = date, Open = 100, High = 100, Low = 100, Close = 100, Average = 100 });
+        var stored = StoredPrice();
+        context.DailyPrices.Add(new StoredRows.DailyPrice
+        {
+            SecurityId = securityId, Date = stored.Date, Open = stored.Open, High = stored.High, Low = stored.Low, Close = stored.Close, Average = stored.Average,
+        });
+        context.Add(new StoredRows.DividendPayout { SecurityId = securityId, PayoutDate = PriceDate.AddDays(-2), PayoutAmount = 2 });
+        await context.SaveChangesAsync();
+        await context.Set<Qlarissa.Infrastructure.DB.Entities.Base.PubliclyTradedSecurityBase>()
+            .Where(security => security.Id == securityId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(security => security.PriceHistoryLastDataPointDate, PriceDate));
+    }
+
+    /// <summary>Loads the request in a fresh context, approves the revision and applies it in one transaction.</summary>
+    private async Task<Result> ApproveAsync(int requestId, int revisionNumber, DateTime at, string? message = null)
+    {
+        await using var context = NewContext();
+        var repository = NewRepository(context);
+        var request = (await repository.GetAsync(requestId, default))!;
+        Assert.True(DataCorrectionRules.Approve(request, Reviewer, isReviewer: true, revisionNumber, message, at).IsSuccess);
+        return await repository.SaveApprovalAsync(request, stored => DataCorrectionApplier.Apply(request, revisionNumber, stored), default);
+    }
+
+    private async Task<List<(DateOnly Date, double Average)>> StoredPricesAsync(int securityId)
+    {
+        await using var context = NewContext();
+        return (await context.DailyPrices.Where(price => price.SecurityId == securityId).OrderBy(price => price.Date).ToListAsync())
+            .Select(price => (price.Date, price.Average)).ToList();
+    }
+
     private async Task<int> OpenDailyPriceRequestAsync(int securityId)
     {
         var request = new DailyPriceCorrectionRequest { SecurityId = securityId };
@@ -52,7 +98,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
             request, Requester, StoredPrice(), CorrectionOperation.Update, RequestersFix(), "Average is wrong", OpenedAt).IsSuccess);
 
         await using var context = NewContext();
-        Assert.True((await new DataCorrectionRepository(context).SaveAsync(request, default)).IsSuccess);
+        Assert.True((await NewRepository(context).SaveAsync(request, default)).IsSuccess);
         Assert.NotEqual(0, request.Id);
         return request.Id;
     }
@@ -62,7 +108,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         where TRequest : SecurityDataCorrectionRequest
     {
         await using var context = NewContext();
-        var repository = new DataCorrectionRepository(context);
+        var repository = NewRepository(context);
         var request = Assert.IsType<TRequest>(await repository.GetAsync(requestId, default));
         Assert.True(change(request).IsSuccess);
         return await repository.SaveAsync(request, default);
@@ -71,7 +117,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
     private async Task<SecurityDataCorrectionRequest> LoadAsync(int requestId)
     {
         await using var context = NewContext();
-        return (await new DataCorrectionRepository(context).GetAsync(requestId, default))!;
+        return (await NewRepository(context).GetAsync(requestId, default))!;
     }
 
     [Fact]
@@ -79,6 +125,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
     {
         if (!LocalDbAvailable) return;
         var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
         var requestId = await OpenDailyPriceRequestAsync(securityId);
 
         var later = OpenedAt.AddHours(1);
@@ -87,16 +134,17 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
             DataCorrectionRules.AddMessage(request, OtherUser, "Confirmed by another source", later);
             DataCorrectionRules.AddRevision(request, Reviewer, isReviewer: true, CorrectionOperation.Delete, proposedData: null, later);
             DataCorrectionRules.AddUpvote(request, OtherUser, later);
-            DataCorrectionRules.SetFixCandidate(request, Reviewer, isReviewer: true, revisionNumber: 1, later);
-            return DataCorrectionRules.Approve(request, Reviewer, isReviewer: true, revisionNumber: 1, "Fixed", later.AddMinutes(1));
+            return DataCorrectionRules.SetFixCandidate(request, Reviewer, isReviewer: true, revisionNumber: 1, later);
         });
         Assert.True(saveResult.IsSuccess);
+        Assert.True((await ApproveAsync(requestId, 1, later.AddMinutes(1), "Fixed")).IsSuccess);
 
         var stored = Assert.IsType<DailyPriceCorrectionRequest>(await LoadAsync(requestId));
         Assert.Equal((securityId, Requester, OpenedAt, DateTimeKind.Utc), (stored.SecurityId, stored.RequestedByUserId, stored.OpenedAt, stored.OpenedAt.Kind));
         Assert.Equal((CorrectionStatus.Approved, 1, 1, Reviewer), (stored.Status, stored.ApprovedRevisionNumber, stored.FixCandidateRevisionNumber, stored.ClosedByUserId));
         Assert.Equal(later.AddMinutes(1), stored.LastActivityByOthersAt);
         Assert.Equal(9.2, stored.Original!.Average);
+        Assert.Equal([9.2, 9.2], stored.Revisions.Select(revision => revision.BaseData!.Average));
         Assert.Equal(PriceDate, stored.Original.Date);
         Assert.Equal(PriceDate, stored.DataPointDate);
 
@@ -122,7 +170,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
             CorrectionOperation.Update, new DividendPayout { PayoutDate = PriceDate, PayoutAmount = 1.25 }, "Wrong amount", OpenedAt);
         await using (var context = NewContext())
         {
-            var repository = new DataCorrectionRepository(context);
+            var repository = NewRepository(context);
             Assert.True((await repository.SaveAsync(split, default)).IsSuccess);
             Assert.True((await repository.SaveAsync(payout, default)).IsSuccess);
         }
@@ -145,7 +193,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         var later = OpenedAt.AddHours(1);
 
         await using var reviewerContext = NewContext();
-        var reviewerRepository = new DataCorrectionRepository(reviewerContext);
+        var reviewerRepository = NewRepository(reviewerContext);
         var reviewersCopy = (await reviewerRepository.GetAsync(requestId, default))!;
 
         var revisionResult = await ChangeAsync<DailyPriceCorrectionRequest>(requestId,
@@ -165,7 +213,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
     private async Task<Result> PostMessageAsync(int requestId, string userId, string text, DateTime postedAt)
     {
         await using var context = NewContext();
-        var repository = new DataCorrectionRepository(context);
+        var repository = NewRepository(context);
         var request = (await repository.GetAsync(requestId, default))!;
         var messageResult = DataCorrectionRules.AddMessage(request, userId, text, postedAt);
         Assert.True(messageResult.IsSuccess);
@@ -184,8 +232,8 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         // Both copies are loaded before either message is stored.
         await using var firstContext = NewContext();
         await using var secondContext = NewContext();
-        var firstRepository = new DataCorrectionRepository(firstContext);
-        var secondRepository = new DataCorrectionRepository(secondContext);
+        var firstRepository = NewRepository(firstContext);
+        var secondRepository = NewRepository(secondContext);
         var firstCopy = (await firstRepository.GetAsync(requestId, default))!;
         var secondCopy = (await secondRepository.GetAsync(requestId, default))!;
         var laterMessage = DataCorrectionRules.AddMessage(firstCopy, OtherUser, "Second", OpenedAt.AddHours(2)).Value;
@@ -207,7 +255,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         var requestId = await OpenDailyPriceRequestAsync(await SeedAsync());
 
         await using var reviewerContext = NewContext();
-        var reviewerRepository = new DataCorrectionRepository(reviewerContext);
+        var reviewerRepository = NewRepository(reviewerContext);
         var reviewersCopy = (await reviewerRepository.GetAsync(requestId, default))!;
 
         Assert.True((await PostMessageAsync(requestId, OtherUser, "Please also check the close", OpenedAt.AddHours(1))).IsSuccess);
@@ -228,7 +276,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         var requestId = await OpenDailyPriceRequestAsync(await SeedAsync());
 
         await using var requesterContext = NewContext();
-        var requesterRepository = new DataCorrectionRepository(requesterContext);
+        var requesterRepository = NewRepository(requesterContext);
         var requestersCopy = (await requesterRepository.GetAsync(requestId, default))!;
         var rowVersionBefore = await ReadRowVersionAsync(requestId);
 
@@ -241,7 +289,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         Assert.True((await requesterRepository.SaveAsync(requestersCopy, default)).IsSuccess);
 
         await using var reviewerContext = NewContext();
-        var reviewerRepository = new DataCorrectionRepository(reviewerContext);
+        var reviewerRepository = NewRepository(reviewerContext);
         var reviewersCopy = (await reviewerRepository.GetAsync(requestId, default))!;
         Assert.True((await PostMessageAsync(requestId, OtherUser, "Thanks", OpenedAt.AddHours(3))).IsSuccess);
         Assert.True(DataCorrectionRules.SetFixCandidate(reviewersCopy, Reviewer, isReviewer: true, revisionNumber: 2, OpenedAt.AddHours(4)).IsSuccess);
@@ -261,7 +309,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         var requestId = await OpenDailyPriceRequestAsync(await SeedAsync());
 
         await using var reviewerContext = NewContext();
-        var reviewerRepository = new DataCorrectionRepository(reviewerContext);
+        var reviewerRepository = NewRepository(reviewerContext);
         var reviewersCopy = Assert.IsType<DailyPriceCorrectionRequest>(await reviewerRepository.GetAsync(requestId, default));
 
         var requesterResult = await ChangeAsync<DailyPriceCorrectionRequest>(requestId,
@@ -295,7 +343,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         var requestId = await OpenDailyPriceRequestAsync(await SeedAsync());
 
         await using var context = NewContext();
-        var repository = new DataCorrectionRepository(context);
+        var repository = NewRepository(context);
         var staleCopy = (await repository.GetAsync(requestId, default))!;
         var message = DataCorrectionRules.AddMessage(staleCopy, OtherUser, "Too late", OpenedAt.AddHours(2)).Value;
 
@@ -311,7 +359,9 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
     public async Task DeleteUserData_RemovesTheirMessagesAndUpvotes_KeepsTheirProposals_AndAllowsDeletingTheUser()
     {
         if (!LocalDbAvailable) return;
-        var requestId = await OpenDailyPriceRequestAsync(await SeedAsync());
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var requestId = await OpenDailyPriceRequestAsync(securityId);
         await PostMessageAsync(requestId, OtherUser, "Same here", OpenedAt.AddHours(1));
         await ChangeAsync<DailyPriceCorrectionRequest>(requestId, request =>
         {
@@ -320,13 +370,13 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         });
         await PostMessageAsync(requestId, OtherUser, "Still wrong", OpenedAt.AddHours(2.5));
         await using (var context = NewContext())
-            await new DataCorrectionRepository(context).MarkSeenAsync(requestId, Requester, OpenedAt.AddHours(3), default);
+            await NewRepository(context).MarkSeenAsync(requestId, Requester, OpenedAt.AddHours(3), default);
 
         foreach (var userId in new[] { Requester, OtherUser })
         {
             await using var context = NewContext();
             await using var transaction = await context.Database.BeginTransactionAsync();
-            await new DataCorrectionRepository(context).DeleteUserDataAsync(userId, default);
+            await NewRepository(context).DeleteUserDataAsync(userId, default);
             await context.Users.Where(user => user.Id == userId).ExecuteDeleteAsync();
             await transaction.CommitAsync();
         }
@@ -343,14 +393,13 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
             Assert.Empty(await context.SecurityDataCorrectionSeenStates.ToListAsync());
 
         // The requester's own proposal is still recognized as such, so approving it is not "approved with changes".
-        var approveResult = await ChangeAsync<DailyPriceCorrectionRequest>(requestId,
-            request => DataCorrectionRules.Approve(request, Reviewer, isReviewer: true, revisionNumber: 1, message: null, OpenedAt.AddHours(4)));
+        var approveResult = await ApproveAsync(requestId, 1, OpenedAt.AddHours(4));
         Assert.True(approveResult.IsSuccess);
         Assert.Equal(CorrectionStatus.Approved, (await LoadAsync(requestId)).Status);
 
         await using (var context = NewContext())
         {
-            var summary = Assert.Single(await new DataCorrectionRepository(context).GetSummariesAsync(Reviewer, default));
+            var summary = Assert.Single(await NewRepository(context).GetSummariesAsync(Reviewer, default));
             Assert.Null(summary.RequestedByUserId);
             Assert.Null(summary.RequesterDisplayName);
         }
@@ -364,8 +413,8 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
 
         await using var firstContext = NewContext();
         await using var secondContext = NewContext();
-        var firstRepository = new DataCorrectionRepository(firstContext);
-        var secondRepository = new DataCorrectionRepository(secondContext);
+        var firstRepository = NewRepository(firstContext);
+        var secondRepository = NewRepository(secondContext);
         var firstCopy = (await firstRepository.GetAsync(requestId, default))!;
         var secondCopy = (await secondRepository.GetAsync(requestId, default))!;
         DataCorrectionRules.AddUpvote(firstCopy, OtherUser, OpenedAt);
@@ -389,13 +438,13 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         async Task<IReadOnlyList<int>> UpdatedIdsAsync(string userId)
         {
             await using var context = NewContext();
-            return await new DataCorrectionRepository(context).GetUpdatedRequestIdsAsync(userId, default);
+            return await NewRepository(context).GetUpdatedRequestIdsAsync(userId, default);
         }
 
         async Task MarkSeenAsync(string userId, DateTime seenAt)
         {
             await using var context = NewContext();
-            await new DataCorrectionRepository(context).MarkSeenAsync(requestId, userId, seenAt, default);
+            await NewRepository(context).MarkSeenAsync(requestId, userId, seenAt, default);
         }
 
         // A freshly opened request has only the requester's own activity.
@@ -439,7 +488,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         async Task<IReadOnlyList<int>> UnseenIdsAsync(string userId)
         {
             await using var context = NewContext();
-            return await new DataCorrectionRepository(context).GetUnseenPendingRequestIdsAsync(userId, default);
+            return await NewRepository(context).GetUnseenPendingRequestIdsAsync(userId, default);
         }
 
         Assert.Empty(await UnseenIdsAsync(Requester));
@@ -447,7 +496,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
 
         await using (var context = NewContext())
         {
-            await new DataCorrectionRepository(context).MarkSeenAsync(viewedRequestId, Reviewer, OpenedAt.AddHours(1), default);
+            await NewRepository(context).MarkSeenAsync(viewedRequestId, Reviewer, OpenedAt.AddHours(1), default);
         }
         await ChangeAsync<DailyPriceCorrectionRequest>(closedRequestId,
             request => DataCorrectionRules.Withdraw(request, Requester, "Never mind", OpenedAt.AddHours(1)));
@@ -465,7 +514,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         async Task<DataCorrectionListStamp> StampAsync()
         {
             await using var context = NewContext();
-            return await new DataCorrectionRepository(context).GetListStampAsync(default);
+            return await NewRepository(context).GetListStampAsync(default);
         }
 
         var empty = await StampAsync();
@@ -495,7 +544,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         });
 
         await using var context = NewContext();
-        var repository = new DataCorrectionRepository(context);
+        var repository = NewRepository(context);
         var requestersView = Assert.Single(await repository.GetSummariesAsync(Requester, default));
         var othersView = Assert.Single(await repository.GetSummariesAsync(OtherUser, default));
 
@@ -518,7 +567,7 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         var request = await LoadAsync(requestId);
 
         await using var context = NewContext();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => new DataCorrectionRepository(context).SaveAsync(request, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => NewRepository(context).SaveAsync(request, default));
     }
 
     [Fact]
@@ -537,5 +586,175 @@ public sealed class DataCorrectionRepositoryLocalDbTests : LocalDbTestBase
         Assert.Equal(2, names.Count);
         Assert.Equal("Rita Requester", names[Requester]);
         Assert.Equal("other", names[OtherUser]);
+    }
+
+    [Fact]
+    public async Task Approve_UpdatesTheStoredDailyPrice_ClosesTheRequest_AndInvalidatesTheSecurityCache()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var requestId = await OpenDailyPriceRequestAsync(securityId);
+        await _cache.SetAsync("cached-security", "stale", tags: [Tag.Security(securityId)]);
+        await _cache.SetAsync("other-security", "kept", tags: [Tag.Security(securityId + 1)]);
+
+        Assert.True((await ApproveAsync(requestId, 1, OpenedAt.AddHours(1))).IsSuccess);
+
+        Assert.Equal(10.5, (await StoredPricesAsync(securityId)).Single(price => price.Date == PriceDate).Average);
+        var stored = await LoadAsync(requestId);
+        Assert.Equal((CorrectionStatus.Approved, 1, OpenedAt.AddHours(1)), (stored.Status, stored.ApprovedRevisionNumber, stored.ClosedAt));
+        Assert.False((await _cache.TryGetAsync<string>("cached-security")).HasValue);
+        Assert.True((await _cache.TryGetAsync<string>("other-security")).HasValue);
+    }
+
+    [Fact]
+    public async Task Approve_MovesAndDeletesDailyPricesByDate()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var moveId = await OpenDailyPriceRequestAsync(securityId);
+        // Revision 2 moves the reported price two days back, onto the date of a stored price: not applicable.
+        // Revision 3 deletes it instead.
+        await ChangeAsync<DailyPriceCorrectionRequest>(moveId, request =>
+        {
+            var moved = RequestersFix();
+            moved.Date = PriceDate.AddDays(-2);
+            DataCorrectionRules.AddRevision(request, Reviewer, isReviewer: true, CorrectionOperation.Update, moved, OpenedAt.AddMinutes(1));
+            return DataCorrectionRules.AddRevision(request, Reviewer, isReviewer: true, CorrectionOperation.Delete, null, OpenedAt.AddMinutes(2));
+        });
+
+        Assert.True((await ApproveAsync(moveId, 2, OpenedAt.AddHours(1))).HasError<ConflictError>());
+        Assert.Equal(3, (await StoredPricesAsync(securityId)).Count);
+        Assert.Equal(CorrectionStatus.Pending, (await LoadAsync(moveId)).Status);
+
+        Assert.True((await ApproveAsync(moveId, 3, OpenedAt.AddHours(1))).IsSuccess);
+        Assert.Equal([PriceDate.AddDays(-2), PriceDate.AddDays(-1)], (await StoredPricesAsync(securityId)).Select(price => price.Date));
+        Assert.Equal(CorrectionStatus.ApprovedWithChanges, (await LoadAsync(moveId)).Status);
+    }
+
+    [Fact]
+    public async Task Approve_OfAMovedDailyPrice_ChangesTheDateOfTheStoredRow()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var request = new DailyPriceCorrectionRequest { SecurityId = securityId };
+        var moved = RequestersFix();
+        moved.Date = PriceDate.AddDays(-3);
+        Assert.True(DataCorrectionRules.Open(request, Requester, StoredPrice(), CorrectionOperation.Update, moved, "Wrong day", OpenedAt).IsSuccess);
+        await using (var context = NewContext())
+            Assert.True((await NewRepository(context).SaveAsync(request, default)).IsSuccess);
+
+        Assert.True((await ApproveAsync(request.Id, 1, OpenedAt.AddHours(1))).IsSuccess);
+
+        Assert.Equal([(PriceDate.AddDays(-3), 10.5), (PriceDate.AddDays(-2), 100), (PriceDate.AddDays(-1), 100)], await StoredPricesAsync(securityId));
+    }
+
+    [Fact]
+    public async Task Approve_OfAnAddedSplit_DividesTheEarlierPricesAndPayouts()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var request = new SplitCorrectionRequest { SecurityId = securityId };
+        Assert.True(DataCorrectionRules.Open(request, Requester, null, CorrectionOperation.Add, new Split { Date = PriceDate.AddDays(-1), SplitRatio = 4 }, "Missing split", OpenedAt).IsSuccess);
+        await using (var context = NewContext())
+            Assert.True((await NewRepository(context).SaveAsync(request, default)).IsSuccess);
+
+        Assert.True((await ApproveAsync(request.Id, 1, OpenedAt.AddHours(1))).IsSuccess);
+
+        Assert.Equal([(PriceDate.AddDays(-2), 25), (PriceDate.AddDays(-1), 100), (PriceDate, 9.2)], await StoredPricesAsync(securityId));
+        await using (var context = NewContext())
+        {
+            Assert.Equal(0.5, (await context.Set<StoredRows.DividendPayout>().SingleAsync(payout => payout.SecurityId == securityId)).PayoutAmount);
+            var split = await context.Set<StoredRows.Split>().SingleAsync(split => split.SecurityId == securityId);
+            Assert.Equal((PriceDate.AddDays(-1), 4.0), (split.Date, split.SplitRatio));
+        }
+    }
+
+    [Fact]
+    public async Task Approve_TwiceAtTheSameTime_AppliesTheCorrectionOnce_AndReportsAConflict()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var request = new SplitCorrectionRequest { SecurityId = securityId };
+        Assert.True(DataCorrectionRules.Open(request, Requester, null, CorrectionOperation.Add, new Split { Date = PriceDate, SplitRatio = 2 }, "Missing split", OpenedAt).IsSuccess);
+        await using (var context = NewContext())
+            Assert.True((await NewRepository(context).SaveAsync(request, default)).IsSuccess);
+
+        // Both reviewers load the pending request before either approval is stored.
+        await using var firstContext = NewContext();
+        await using var secondContext = NewContext();
+        var firstRepository = NewRepository(firstContext);
+        var secondRepository = NewRepository(secondContext);
+        var firstCopy = (await firstRepository.GetAsync(request.Id, default))!;
+        var secondCopy = (await secondRepository.GetAsync(request.Id, default))!;
+        Assert.True(DataCorrectionRules.Approve(firstCopy, Reviewer, isReviewer: true, 1, null, OpenedAt.AddHours(1)).IsSuccess);
+        Assert.True(DataCorrectionRules.Approve(secondCopy, OtherUser, isReviewer: true, 1, null, OpenedAt.AddHours(1)).IsSuccess);
+
+        var results = await Task.WhenAll(
+            Task.Run(() => firstRepository.SaveApprovalAsync(firstCopy, stored => DataCorrectionApplier.Apply(firstCopy, 1, stored), default)),
+            Task.Run(() => secondRepository.SaveApprovalAsync(secondCopy, stored => DataCorrectionApplier.Apply(secondCopy, 1, stored), default)));
+
+        Assert.Single(results, result => result.IsSuccess);
+        Assert.Single(results, result => result.HasError<ConflictError>());
+        // Divided by the ratio exactly once.
+        Assert.Equal([(PriceDate.AddDays(-2), 50), (PriceDate.AddDays(-1), 50), (PriceDate, 9.2)], await StoredPricesAsync(securityId));
+        await using (var context = NewContext())
+            Assert.Single(await context.Set<StoredRows.Split>().Where(split => split.SecurityId == securityId).ToListAsync());
+        Assert.Equal(CorrectionStatus.Approved, (await LoadAsync(request.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Approve_WhenTheStoredDataChangedSinceTheRequestWasOpened_FailsAndChangesNothing()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var requestId = await OpenDailyPriceRequestAsync(securityId);
+        await using (var context = NewContext())
+            await context.DailyPrices.Where(price => price.SecurityId == securityId && price.Date == PriceDate)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(price => price.Average, 4.6));
+
+        var result = await ApproveAsync(requestId, 1, OpenedAt.AddHours(1));
+
+        Assert.True(result.HasError<ConflictError>());
+        Assert.Equal(4.6, (await StoredPricesAsync(securityId)).Single(price => price.Date == PriceDate).Average);
+        Assert.Equal(CorrectionStatus.Pending, (await LoadAsync(requestId)).Status);
+    }
+
+    [Fact]
+    public async Task Approve_OfADateAfterTheLastStoredDay_FailsAndChangesNothing()
+    {
+        if (!LocalDbAvailable) return;
+        var securityId = await SeedAsync();
+        await SeedHistoryAsync(securityId);
+        var request = new DailyPriceCorrectionRequest { SecurityId = securityId };
+        var missing = RequestersFix();
+        missing.Date = PriceDate.AddDays(1);
+        Assert.True(DataCorrectionRules.Open(request, Requester, null, CorrectionOperation.Add, missing, "Missing day", OpenedAt).IsSuccess);
+        await using (var context = NewContext())
+            Assert.True((await NewRepository(context).SaveAsync(request, default)).IsSuccess);
+
+        var result = await ApproveAsync(request.Id, 1, OpenedAt.AddHours(1));
+
+        Assert.True(result.HasError<ValidationError>());
+        Assert.Equal(3, (await StoredPricesAsync(securityId)).Count);
+        Assert.Equal(CorrectionStatus.Pending, (await LoadAsync(request.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Save_OfAnApprovalWithoutApplyingIt_Throws()
+    {
+        if (!LocalDbAvailable) return;
+        var requestId = await OpenDailyPriceRequestAsync(await SeedAsync());
+        await using var context = NewContext();
+        var repository = NewRepository(context);
+        var request = (await repository.GetAsync(requestId, default))!;
+        DataCorrectionRules.Approve(request, Reviewer, isReviewer: true, 1, null, OpenedAt.AddHours(1));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => repository.SaveAsync(request, default));
     }
 }

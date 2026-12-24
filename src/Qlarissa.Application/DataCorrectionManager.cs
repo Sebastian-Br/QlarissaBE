@@ -4,6 +4,7 @@ using Qlarissa.Application.Interfaces;
 using Qlarissa.Application.Models;
 using Qlarissa.Application.Repositories;
 using Qlarissa.Application.Settings;
+using Qlarissa.Application.Updates;
 using Qlarissa.Domain.Securities;
 using Qlarissa.Domain.Securities.Base;
 using Qlarissa.Domain.Securities.DataCorrection;
@@ -20,12 +21,14 @@ public sealed class DataCorrectionManager(
     ISecurityRepository securityRepository,
     IUserRepository userRepository,
     DataCorrectionOptions options,
+    ISecurityUpdateLock updateLock,
     TimeProvider? timeProvider = null) : IDataCorrectionManager
 {
     private readonly IDataCorrectionRepository _repository = repository ?? throw new ArgumentNullException(nameof(repository));
     private readonly ISecurityRepository _securityRepository = securityRepository ?? throw new ArgumentNullException(nameof(securityRepository));
     private readonly IUserRepository _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
     private readonly DataCorrectionOptions _options = options ?? throw new ArgumentNullException(nameof(options));
+    private readonly ISecurityUpdateLock _updateLock = updateLock ?? throw new ArgumentNullException(nameof(updateLock));
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
     private DateTime UtcNow => _time.GetUtcNow().UtcDateTime;
@@ -55,6 +58,9 @@ public sealed class DataCorrectionManager(
             return originalResult.ToResult<SecurityDataCorrectionRequest>();
         if (operation == CorrectionOperation.Add && originalResult.Value is not null)
             return Result.Fail(AlreadyStored<TData>(dataPointDate));
+        var storedDataResult = CheckProposalAgainstStoredData(security, dataPointDate, originalResult.Value is null, operation, proposedData);
+        if (storedDataResult.IsFailed)
+            return storedDataResult;
 
         var request = CreateEmptyRequest<TData>();
         request.SecurityId = securityId;
@@ -84,12 +90,25 @@ public sealed class DataCorrectionManager(
         var canRevise = DataCorrectionRules.CanRevise(request, userId, isReviewer);
 
         // Revisions of a request for a missing data point must not move it onto a date that already has one; the client
-        // needs the stored dates to say so before submitting.
+        // needs the stored dates to say so before submitting. While the request is pending, every revision is also checked
+        // against the stored data, so reviewers see which revisions cannot be approved as they are.
         IReadOnlyList<DateOnly>? storedDates = null;
+        DateOnly? lastStoredDate = null;
+        var revisionProblems = new Dictionary<int, string>();
         var isAddition = request.RevisionsOfAnyKind.Any(revision => revision.Operation == CorrectionOperation.Add);
-        if (canRevise && isAddition
+        if (request.IsPending
             && await _securityRepository.GetSecurityFromCacheAsync(request.SecurityId, cancellationToken) is PubliclyTradedSecurityBase fullSecurity)
-            storedDates = GetStoredDates(request, fullSecurity);
+        {
+            lastStoredDate = fullSecurity.PriceHistoryLastDataPointDate;
+            if (canRevise && isAddition)
+                storedDates = GetStoredDates(request, fullSecurity);
+            foreach (var revision in request.RevisionsOfAnyKind)
+            {
+                var applicableResult = DataCorrectionApplier.CheckApplicable(request, revision, fullSecurity);
+                if (applicableResult.IsFailed)
+                    revisionProblems[revision.Number] = string.Join(" ", applicableResult.Errors.Select(error => error.Message));
+            }
+        }
 
         return new DataCorrectionRequestDetails
         {
@@ -99,6 +118,8 @@ public sealed class DataCorrectionManager(
             UserDisplayNames = displayNames,
             HasUpvoted = request.HasUpvoted(userId),
             StoredDataPointDates = storedDates,
+            LastStoredDate = lastStoredDate,
+            RevisionProblems = revisionProblems,
             Permissions = new DataCorrectionPermissions
             {
                 CanPostMessage = DataCorrectionRules.CanPostMessage(request),
@@ -147,17 +168,28 @@ public sealed class DataCorrectionManager(
         if (loadResult.Value is not SecurityDataCorrectionRequest<TData> request)
             return Result.Fail(new ValidationError($"This request is about {loadResult.Value.Kind} data, so it cannot get a {typeof(TData).Name} revision."));
 
-        var revisionResult = DataCorrectionRules.AddRevision(request, userId, isReviewer, operation, proposedData, UtcNow);
+        var security = await _securityRepository.GetSecurityFromCacheAsync(request.SecurityId, cancellationToken);
+        if (security is null)
+            return Result.Fail(new NotFoundError($"Security with ID '{request.SecurityId}' not found."));
+
+        // The revision is made against the data point stored now (its base), which may differ from the original, for example
+        // after a split rescaled it. Requests about a missing data point have no base.
+        TData? currentStoredData = null;
+        if (request.Original is not null)
+        {
+            var currentResult = FindStoredDataPoint<TData>(security, request.DataPointDate);
+            if (currentResult.IsFailed)
+                return currentResult.ToResult<CorrectionRevision<TData>>();
+            currentStoredData = currentResult.Value;
+        }
+
+        var revisionResult = DataCorrectionRules.AddRevision(request, userId, isReviewer, operation, proposedData, currentStoredData, UtcNow);
         if (revisionResult.IsFailed)
             return revisionResult;
 
-        // A missing data point may only be added at a date that has no stored data point of that kind (same rule as on Create).
-        if (request.Original is null && operation == CorrectionOperation.Add && proposedData is not null)
-        {
-            var storedDateResult = await CheckDateIsFreeAsync<TData>(request.SecurityId, DataCorrectionRules.GetDataPointDate(proposedData), cancellationToken);
-            if (storedDateResult.IsFailed)
-                return storedDateResult;
-        }
+        var storedDataResult = CheckProposalAgainstStoredData(security, request.DataPointDate, request.Original is null, operation, proposedData);
+        if (storedDataResult.IsFailed)
+            return storedDataResult;
 
         var saveResult = await _repository.SaveAsync(request, cancellationToken);
         if (saveResult.IsFailed)
@@ -177,9 +209,30 @@ public sealed class DataCorrectionManager(
         ChangeAsync(requestId, messageToCheck: null,
             (request, now) => DataCorrectionRules.ClearFixCandidate(request, userId, isReviewer, now), cancellationToken);
 
-    public Task<Result> ApproveAsync(int requestId, string userId, bool isReviewer, int revisionNumber, string? message, CancellationToken cancellationToken) =>
-        ChangeAsync(requestId, message,
-            (request, now) => DataCorrectionRules.Approve(request, userId, isReviewer, revisionNumber, message, now), cancellationToken);
+    public async Task<Result> ApproveAsync(int requestId, string userId, bool isReviewer, int revisionNumber, string? message, CancellationToken cancellationToken)
+    {
+        var lengthResult = CheckMessageLength(message);
+        if (lengthResult.IsFailed)
+            return lengthResult;
+
+        var loadResult = await LoadAsync(requestId, cancellationToken);
+        if (loadResult.IsFailed)
+            return loadResult.ToResult();
+        var request = loadResult.Value;
+
+        var approveResult = DataCorrectionRules.Approve(request, userId, isReviewer, revisionNumber, message, UtcNow);
+        if (approveResult.IsFailed)
+            return approveResult;
+
+        // Applying a correction must not interleave with an automatic update of the same security, so it holds the same
+        // per-security lock as SecurityManager.UpdateSecurityAsync. The request is only stored as approved together with the
+        // applied correction (one transaction with a row lock on the security and the request's row version, see the repository).
+        using var _ = await _updateLock.AcquireAsync(request.SecurityId, cancellationToken);
+        return await _repository.SaveApprovalAsync(
+            request,
+            storedMarketData => DataCorrectionApplier.Apply(request, revisionNumber, storedMarketData),
+            cancellationToken);
+    }
 
     public Task<Result> RejectAsync(int requestId, string userId, bool isReviewer, string reason, CancellationToken cancellationToken) =>
         ChangeAsync(requestId, reason,
@@ -278,17 +331,35 @@ public sealed class DataCorrectionManager(
     private static ValidationError AlreadyStored<TData>(DateOnly date) where TData : class =>
         new($"A {DescribeDataKind<TData>()} is already stored for {date:yyyy-MM-dd}. Report it as a correction (update) instead.");
 
-    /// <summary>Fails if the security already has a stored data point of the kind at the date, i.e. it cannot be added.</summary>
-    private async Task<Result> CheckDateIsFreeAsync<TData>(int securityId, DateOnly date, CancellationToken cancellationToken) where TData : class
+    /// <summary>
+    /// The checks of a proposal against the security's stored data, the same on Create and AddRevision: a missing data point
+    /// may only be added at a date that has no stored data point of that kind, and no correction may affect a day after the
+    /// security's last stored day (see <see cref="DataCorrectionApplier.CheckDateNotAfterLastStoredDay"/>).
+    /// </summary>
+    private static Result CheckProposalAgainstStoredData<TData>(
+        PubliclyTradedSecurityBase security,
+        DateOnly dataPointDate,
+        bool isAboutMissingDataPoint,
+        CorrectionOperation operation,
+        TData? proposedData)
+        where TData : class
     {
-        var security = await _securityRepository.GetSecurityFromCacheAsync(securityId, cancellationToken);
-        if (security is null)
-            return Result.Fail(new NotFoundError($"Security with ID '{securityId}' not found."));
+        DateOnly? reportedDate = isAboutMissingDataPoint ? null : dataPointDate;
+        var datesResult = DataCorrectionApplier.CheckDatesNotAfterLastStoredDay(reportedDate, proposedData, security.PriceHistoryLastDataPointDate);
+        if (datesResult.IsFailed)
+            return datesResult;
 
-        var storedResult = FindStoredDataPoint<TData>(security, date);
-        if (storedResult.IsFailed)
-            return storedResult.ToResult();
-        return storedResult.Value is null ? Result.Ok() : Result.Fail(AlreadyStored<TData>(date));
+        if (isAboutMissingDataPoint && operation == CorrectionOperation.Add && proposedData is not null)
+        {
+            var date = DataCorrectionRules.GetDataPointDate(proposedData);
+            var storedResult = FindStoredDataPoint<TData>(security, date);
+            if (storedResult.IsFailed)
+                return storedResult.ToResult();
+            if (storedResult.Value is not null)
+                return Result.Fail(AlreadyStored<TData>(date));
+        }
+
+        return Result.Ok();
     }
 
     /// <summary>The dates of all stored data points of the request's kind in the security, oldest first.</summary>

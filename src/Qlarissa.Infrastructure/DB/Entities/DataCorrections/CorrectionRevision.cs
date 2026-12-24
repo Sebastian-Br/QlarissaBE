@@ -57,42 +57,54 @@ public sealed class DailyPriceCorrectionRevision : CorrectionRevision
 {
     public DailyPriceSnapshot? ProposedData { get; set; }
 
+    /// <summary>The stored data point the revision was made against; null for additions and for revisions stored before it was recorded.</summary>
+    public DailyPriceSnapshot? BaseData { get; set; }
+
     public static DailyPriceCorrectionRevision FromDomain(DomainCorrections.CorrectionRevision<DomainMarketData.DailyPrice> revision) =>
         FromDomain(revision, new DailyPriceCorrectionRevision
         {
             ProposedData = revision.ProposedData is null ? null : DailyPriceSnapshot.FromDomain(revision.ProposedData),
+            BaseData = revision.BaseData is null ? null : DailyPriceSnapshot.FromDomain(revision.BaseData),
         });
 
     public DomainCorrections.CorrectionRevision<DomainMarketData.DailyPrice> ToDomain() =>
-        ToDomain(new DomainCorrections.CorrectionRevision<DomainMarketData.DailyPrice> { ProposedData = ProposedData?.ToDomain() });
+        ToDomain(new DomainCorrections.CorrectionRevision<DomainMarketData.DailyPrice> { ProposedData = ProposedData?.ToDomain(), BaseData = BaseData?.ToDomain() });
 }
 
 public sealed class DividendPayoutCorrectionRevision : CorrectionRevision
 {
     public DividendPayoutSnapshot? ProposedData { get; set; }
 
+    /// <summary>The stored data point the revision was made against; null for additions and for revisions stored before it was recorded.</summary>
+    public DividendPayoutSnapshot? BaseData { get; set; }
+
     public static DividendPayoutCorrectionRevision FromDomain(DomainCorrections.CorrectionRevision<DomainMarketData.DividendPayout> revision) =>
         FromDomain(revision, new DividendPayoutCorrectionRevision
         {
             ProposedData = revision.ProposedData is null ? null : DividendPayoutSnapshot.FromDomain(revision.ProposedData),
+            BaseData = revision.BaseData is null ? null : DividendPayoutSnapshot.FromDomain(revision.BaseData),
         });
 
     public DomainCorrections.CorrectionRevision<DomainMarketData.DividendPayout> ToDomain() =>
-        ToDomain(new DomainCorrections.CorrectionRevision<DomainMarketData.DividendPayout> { ProposedData = ProposedData?.ToDomain() });
+        ToDomain(new DomainCorrections.CorrectionRevision<DomainMarketData.DividendPayout> { ProposedData = ProposedData?.ToDomain(), BaseData = BaseData?.ToDomain() });
 }
 
 public sealed class SplitCorrectionRevision : CorrectionRevision
 {
     public SplitSnapshot? ProposedData { get; set; }
 
+    /// <summary>The stored data point the revision was made against; null for additions and for revisions stored before it was recorded.</summary>
+    public SplitSnapshot? BaseData { get; set; }
+
     public static SplitCorrectionRevision FromDomain(DomainCorrections.CorrectionRevision<DomainMarketData.Split> revision) =>
         FromDomain(revision, new SplitCorrectionRevision
         {
             ProposedData = revision.ProposedData is null ? null : SplitSnapshot.FromDomain(revision.ProposedData),
+            BaseData = revision.BaseData is null ? null : SplitSnapshot.FromDomain(revision.BaseData),
         });
 
     public DomainCorrections.CorrectionRevision<DomainMarketData.Split> ToDomain() =>
-        ToDomain(new DomainCorrections.CorrectionRevision<DomainMarketData.Split> { ProposedData = ProposedData?.ToDomain() });
+        ToDomain(new DomainCorrections.CorrectionRevision<DomainMarketData.Split> { ProposedData = ProposedData?.ToDomain(), BaseData = BaseData?.ToDomain() });
 }
 
 public sealed class CorrectionRevisionConfiguration : IEntityTypeConfiguration<CorrectionRevision>
@@ -122,18 +134,27 @@ public sealed class CorrectionRevisionConfiguration : IEntityTypeConfiguration<C
 
 public sealed class DailyPriceCorrectionRevisionConfiguration : IEntityTypeConfiguration<DailyPriceCorrectionRevision>
 {
-    public void Configure(EntityTypeBuilder<DailyPriceCorrectionRevision> builder) =>
+    public void Configure(EntityTypeBuilder<DailyPriceCorrectionRevision> builder)
+    {
         builder.OwnsOne(revision => revision.ProposedData, proposed => SnapshotColumns.MapDailyPrice(proposed, "ProposedPrice"));
+        builder.OwnsOne(revision => revision.BaseData, baseData => SnapshotColumns.MapDailyPrice(baseData, "BasePrice"));
+    }
 }
 
 public sealed class DividendPayoutCorrectionRevisionConfiguration : IEntityTypeConfiguration<DividendPayoutCorrectionRevision>
 {
-    public void Configure(EntityTypeBuilder<DividendPayoutCorrectionRevision> builder) =>
+    public void Configure(EntityTypeBuilder<DividendPayoutCorrectionRevision> builder)
+    {
         builder.OwnsOne(revision => revision.ProposedData, proposed => SnapshotColumns.MapDividendPayout(proposed, "ProposedPayout"));
+        builder.OwnsOne(revision => revision.BaseData, baseData => SnapshotColumns.MapDividendPayout(baseData, "BasePayout"));
+    }
 }
 
 public sealed class SplitCorrectionRevisionConfiguration : IEntityTypeConfiguration<SplitCorrectionRevision>
 {
-    public void Configure(EntityTypeBuilder<SplitCorrectionRevision> builder) =>
+    public void Configure(EntityTypeBuilder<SplitCorrectionRevision> builder)
+    {
         builder.OwnsOne(revision => revision.ProposedData, proposed => SnapshotColumns.MapSplit(proposed, "ProposedSplit"));
+        builder.OwnsOne(revision => revision.BaseData, baseData => SnapshotColumns.MapSplit(baseData, "BaseSplit"));
+    }
 }

@@ -199,6 +199,7 @@ public class DataCorrectionHttpTests
                 new CorrectionRevision<DailyPrice>
                 {
                     Number = 2, AuthorUserId = "reviewer", CreatedAt = openedAt.AddHours(1), Operation = CorrectionOperation.Delete,
+                    BaseData = new DailyPrice { Date = new DateOnly(2026, 6, 12), Open = 5, High = 6, Low = 4.5, Close = 5.5, Average = 4.6 },
                 },
             ],
             Messages = [new CorrectionMessage { Id = 1, AuthorUserId = UserId, CreatedAt = openedAt.AddMinutes(5), Text = "Same here" }],
@@ -214,6 +215,8 @@ public class DataCorrectionHttpTests
                 UserDisplayNames = new Dictionary<string, string> { ["reviewer"] = "Rex Reviewer", [UserId] = "Me" },
                 HasUpvoted = true,
                 Permissions = new DataCorrectionPermissions { CanUpvote = false, CanPostMessage = false },
+                RevisionProblems = new Dictionary<int, string> { [2] = "The stored daily price changed." },
+                LastStoredDate = new DateOnly(2026, 6, 12),
             }));
 
         var detail = await ReadJsonAsync(await api.SendAsync(HttpMethod.Get, Base + "Get?id=7"));
@@ -236,6 +239,10 @@ public class DataCorrectionHttpTests
         Assert.Equal("Rex Reviewer", revisions[1].GetProperty("author").GetProperty("displayName").GetString());
         Assert.Equal("delete", revisions[1].GetProperty("operation").GetString());
         Assert.Equal(JsonValueKind.Null, revisions[1].GetProperty("proposedData").ValueKind);
+        // Revision 1 has no own base, so its base is the original; revision 2 was made against a rescaled stored price.
+        Assert.Equal((9.2, 4.6), (revisions[0].GetProperty("baseData").GetProperty("average").GetDouble(), revisions[1].GetProperty("baseData").GetProperty("average").GetDouble()));
+        Assert.Equal(JsonValueKind.Null, revisions[0].GetProperty("problem").ValueKind);
+        Assert.Equal("The stored daily price changed.", revisions[1].GetProperty("problem").GetString());
 
         var message = Assert.Single(detail.GetProperty("messages").EnumerateArray());
         Assert.True(message.GetProperty("author").GetProperty("isCurrentUser").GetBoolean());
@@ -245,6 +252,7 @@ public class DataCorrectionHttpTests
         Assert.False(detail.GetProperty("permissions").GetProperty("canPostMessage").GetBoolean());
         Assert.Equal(1000, detail.GetProperty("maxMessageLength").GetInt32());
         Assert.Equal(JsonValueKind.Null, detail.GetProperty("storedDataPointDates").ValueKind);
+        Assert.Equal("2026-06-12", detail.GetProperty("lastStoredDate").GetString());
     }
 
     [Fact]

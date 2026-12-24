@@ -68,7 +68,8 @@ public sealed class WatchlistRepositoryLocalDbTests : IAsyncLifetime
         context.AddRange(priced, unpriced);
         await context.SaveChangesAsync();
 
-        // Inserted out of date order: the previous close follows insertion order (Id), which production assumes is chronological.
+        // Inserted out of date order: the previous close follows the date, not the insertion order (Id), because an approved data
+        // correction can insert a missing day or move a day's date.
         foreach (var (day, close) in new[] { (3, 30.0), (1, 10.0), (2, 20.0) })
         {
             context.DailyPrices.Add(new DailyPrice { SecurityId = priced.Id, Date = new DateOnly(2026, 1, day), Close = close, Average = close });
@@ -105,11 +106,11 @@ public sealed class WatchlistRepositoryLocalDbTests : IAsyncLifetime
         var dailySecurities = daily.WatchedSecurities.OrderBy(s => s.SecurityId).ToList();
         Assert.Equal(2, dailySecurities.Count);
         var alpha = dailySecurities[0];
-        Assert.Equal((seeded.PricedSecurityId, "Alpha", "AAA", currencySymbol, 20.0), (alpha.SecurityId, alpha.Name, alpha.Symbol, alpha.CurrencySymbol, alpha.PreviousClosePrice));
+        Assert.Equal((seeded.PricedSecurityId, "Alpha", "AAA", currencySymbol, 30.0), (alpha.SecurityId, alpha.Name, alpha.Symbol, alpha.CurrencySymbol, alpha.PreviousClosePrice));
         // A security without prices has no previous close.
         Assert.Equal((seeded.UnpricedSecurityId, 0.0), (dailySecurities[1].SecurityId, dailySecurities[1].PreviousClosePrice));
 
-        Assert.Equal(10.0, Assert.Single(watchlists[seeded.Weekly].WatchedSecurities).PreviousClosePrice);
+        Assert.Equal(20.0, Assert.Single(watchlists[seeded.Weekly].WatchedSecurities).PreviousClosePrice);
         // Tracking more trading days than the history has yields no previous close.
         Assert.Equal(0.0, Assert.Single(watchlists[seeded.Long].WatchedSecurities).PreviousClosePrice);
     }

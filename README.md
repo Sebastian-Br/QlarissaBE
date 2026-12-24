@@ -126,7 +126,7 @@ The roles are read when an access token is issued, so a change takes effect at t
 
 Users report incorrect, missing or superfluous market data (daily prices, dividend payouts, splits) of a security in a
 correction request; reviewers decide on them. The rules live in `DataCorrectionRules`, the use cases in `DataCorrectionManager`.
-Approving a request only records the decision; the fix is not applied to the market data yet.
+Approving a request applies the chosen revision to the stored market data (`DataCorrectionApplier`, see below).
 
 - **API:** `api/DataCorrection/...` (authenticated; JSON in camelCase, enums as camelCase strings such as `approvedWithChanges`).
   `List`, `Get?id=`, `ActivityStamp?id=` (cheap poll of one request), `ListStamp` (cheap poll of the whole list:
@@ -143,6 +143,36 @@ Approving a request only records the decision; the fix is not applied to the mar
   already has a stored data point of that kind at the proposed date ("Report it as a correction (update) instead.").
   ETF dividend payouts are looked up in the ETF's distribution events. For pending additions, the details carry
   `storedDataPointDates` for users who may revise, so the client can show the same message inline.
+- **Last stored day:** corrections must not affect days after the security's last stored day (`PriceHistoryLastDataPointDate`,
+  its last persisted daily price), for every kind and operation: neither the reported data point's date nor any proposed
+  date may be later. This is checked on create, on every revision and again at approval (400). The incremental updates
+  fetch only the days after that day, so a correction never overlaps incoming data. Pending details carry
+  `lastStoredDate` so the client can show the same message inline.
+- **Applying on approval:** `Approve` applies the chosen revision and stores the decision in one database transaction
+  (`DataCorrectionRepository.SaveApprovalAsync`): the request is only stored as approved if the correction was applied,
+  and nothing changes otherwise. Daily prices, payouts (ETF distributions included) and splits are identified by security
+  and date: an addition inserts a row, an update overwrites the row's values (moving its date if the proposal changes it;
+  a moved date onto an existing row fails), a deletion removes the row. Entered values are on the current split-adjusted
+  basis (the same as the charts) and are stored as they are. Stored prices and payouts are split-adjusted, so a split
+  correction rescales the history: every price (open, high, low, close, average) and payout before a date is multiplied by
+  the undone split's ratio and divided by the applied split's ratio (adding a split divides the rows before its date,
+  deleting it multiplies them back, a new ratio rescales by new/old, a moved date only changes the rows between the two
+  dates). This is the same rule as `IncrementalHistoryUpdater.AdjustStoredHistoryForNewSplit`, implemented separately in
+  `DataCorrectionApplier` so the automatic-update code stays untouched. `SecurityHistoryValidator` checks the corrected
+  history before it is saved. `PriceHistoryLastDataPointDate` is not changed by corrections.
+- **Stale requests:** each revision stores its base data: the stored data point it was made against (revision 1: the
+  original). Approval fails with 409 if the stored data point differs from the approved revision's base (for example
+  after a split rescaled it), no longer exists, or a data point to add or a moved date's target is stored by now; the
+  details report this per revision (`problem`) for pending requests. To make a stale request approvable, a reviewer (or
+  the requester) adds a revision: it is based on the current stored values.
+- **Double approvals and automatic updates:** approval holds the same in-process per-security lock as
+  `SecurityManager.UpdateSecurityAsync` (`ISecurityUpdateLock`), and inside the transaction an update lock on the
+  security row (`SecurityRowLock`, `UPDLOCK`), which the automatic update (`SecurityRepository.UpdateSecurityAsync`) now
+  takes as well. A second approval of the same request waits, then finds it no longer pending (409); a concurrent reject
+  or withdrawal is caught by the request's `RowVersion` (409). The correction is therefore applied at most once.
+- **Caches:** after the commit, all cache entries of the security are removed by its tag (`Tag.Security(id)`: full,
+  total return and basic entries). Watchlists and their previous close are queried live (ordered by date, so inserted or
+  moved days are handled); live prices are not derived from the stored history.
 - **Notifications:** `UpdateSummary` returns `updatedOwnRequestIds` (the caller's own requests with activity by others
   since they last viewed them; upvotes don't count) and, for reviewers only, `unseenPendingRequestIds` (pending requests
   of other users that the reviewer has never viewed). `notificationCount` is the sum. Viewing a request (`MarkSeen`)

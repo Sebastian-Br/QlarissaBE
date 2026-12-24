@@ -19,15 +19,18 @@ public class DataCorrectionManagerTests
 
     private static readonly DateTimeOffset Now = new(2026, 6, 15, 8, 0, 0, TimeSpan.Zero);
     private static readonly DateOnly PayoutDate = new(2026, 5, 1);
+    private static readonly DateOnly LastStoredDay = new(2026, 6, 12);
 
     private readonly Mock<IDataCorrectionRepository> _repository = new();
     private readonly Mock<ISecurityRepository> _securityRepository = new();
     private readonly Mock<IUserRepository> _userRepository = new();
+    private readonly Updates.SecurityUpdateLock _updateLock = new();
     private readonly Stock _stock = new()
     {
         Id = SecurityId,
         Name = "Example Inc.",
         Symbol = "EXA",
+        PriceHistoryLastDataPointDate = LastStoredDay,
         DividendPayouts = [new DividendPayout { Id = 99, PayoutDate = PayoutDate, PayoutAmount = 1.00 }],
     };
 
@@ -51,6 +54,7 @@ public class DataCorrectionManagerTests
         _securityRepository.Object,
         _userRepository.Object,
         new DataCorrectionOptions { MaxMessageLength = maxMessageLength },
+        _updateLock,
         new FakeTimeProvider(Now));
 
     private static DividendPayout ProposedPayout() => new() { PayoutDate = PayoutDate, PayoutAmount = 1.25 };
@@ -125,7 +129,7 @@ public class DataCorrectionManagerTests
     {
         var etf = new ETF
         {
-            Id = SecurityId, Name = "Example ETF", Symbol = "EXE",
+            Id = SecurityId, Name = "Example ETF", Symbol = "EXE", PriceHistoryLastDataPointDate = LastStoredDay,
             DistributionEvents = [new DividendPayout { Id = 5, PayoutDate = PayoutDate, PayoutAmount = 0.80 }],
         };
         _securityRepository.Setup(repository => repository.GetSecurityFromCacheAsync(SecurityId, It.IsAny<CancellationToken>())).ReturnsAsync(etf);
@@ -344,12 +348,107 @@ public class DataCorrectionManagerTests
     public async Task Approve_PassesOnConcurrencyConflict()
     {
         StoredPendingRequest();
-        _repository.Setup(repository => repository.SaveAsync(It.IsAny<SecurityDataCorrectionRequest>(), It.IsAny<CancellationToken>()))
+        _repository.Setup(repository => repository.SaveApprovalAsync(
+                It.IsAny<SecurityDataCorrectionRequest>(), It.IsAny<Func<DataCorrection.StoredMarketData, Result>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Fail(new ConflictError("changed")));
 
         var result = await CreateManager().ApproveAsync(RequestId, Reviewer, isReviewer: true, 1, message: null, CancellationToken.None);
 
         Assert.True(result.HasError<ConflictError>());
+        _repository.Verify(repository => repository.SaveAsync(It.IsAny<SecurityDataCorrectionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Approve_AppliesTheRevisionInsideTheApprovalSave_WhileHoldingTheSecurityUpdateLock()
+    {
+        var request = StoredPendingRequest();
+        var stored = new DataCorrection.StoredMarketData(new Stock
+        {
+            Id = SecurityId,
+            PriceHistoryLastDataPointDate = LastStoredDay,
+            DividendPayouts = [new DividendPayout { Id = 99, PayoutDate = PayoutDate, PayoutAmount = 1.00 }],
+        });
+        var lockWasHeld = false;
+        Result? applyResult = null;
+        _repository.Setup(repository => repository.SaveApprovalAsync(
+                request, It.IsAny<Func<DataCorrection.StoredMarketData, Result>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (SecurityDataCorrectionRequest _, Func<DataCorrection.StoredMarketData, Result> applyCorrection, CancellationToken _) =>
+            {
+                using var probeTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+                try
+                {
+                    (await _updateLock.AcquireAsync(SecurityId, probeTimeout.Token)).Dispose();
+                }
+                catch (OperationCanceledException)
+                {
+                    lockWasHeld = true;
+                }
+                applyResult = applyCorrection(stored);
+                return Result.Ok();
+            });
+
+        var result = await CreateManager().ApproveAsync(RequestId, Reviewer, isReviewer: true, 1, message: null, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.True(lockWasHeld);
+        Assert.True(applyResult!.IsSuccess);
+        Assert.Equal(1.25, Assert.Single(stored.Payouts!).PayoutAmount);
+        Assert.Equal(CorrectionStatus.Approved, request.Status);
+        using var released = await _updateLock.AcquireAsync(SecurityId, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Create_WithDateAfterTheLastStoredDay_IsValidationError()
+    {
+        var futurePayout = new DividendPayout { PayoutDate = LastStoredDay.AddDays(1), PayoutAmount = 1 };
+
+        var result = await CreateManager().CreateAsync(
+            Requester, SecurityId, futurePayout.PayoutDate, CorrectionOperation.Add, futurePayout, "Missing", CancellationToken.None);
+
+        Assert.True(result.HasError<ValidationError>());
+        Assert.Contains("last stored day", result.Errors[0].Message);
+        _repository.Verify(repository => repository.SaveAsync(It.IsAny<SecurityDataCorrectionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddRevision_MovingTheDateAfterTheLastStoredDay_IsValidationError()
+    {
+        StoredPendingRequest();
+        var moved = new DividendPayout { PayoutDate = LastStoredDay.AddDays(3), PayoutAmount = 1.25 };
+
+        var result = await CreateManager().AddRevisionAsync(
+            RequestId, Reviewer, isReviewer: true, CorrectionOperation.Update, moved, CancellationToken.None);
+
+        Assert.True(result.HasError<ValidationError>());
+        Assert.Contains("last stored day", result.Errors[0].Message);
+    }
+
+    [Fact]
+    public async Task AddRevision_RecordsTheCurrentStoredDataPointAsItsBase()
+    {
+        var request = StoredPendingRequest();
+        _stock.DividendPayouts[0].PayoutAmount = 0.5; // e.g. a split rescaled the stored payout after the request was opened
+        _repository.Setup(repository => repository.SaveAsync(request, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Ok());
+
+        var result = await CreateManager().AddRevisionAsync(
+            RequestId, Reviewer, isReviewer: true, CorrectionOperation.Update, new DividendPayout { PayoutDate = PayoutDate, PayoutAmount = 0.6 }, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(0.5, result.Value.BaseData!.PayoutAmount);
+        Assert.NotSame(_stock.DividendPayouts[0], result.Value.BaseData);
+    }
+
+    [Fact]
+    public async Task GetDetails_ReportsRevisionsThatNoLongerMatchTheStoredData()
+    {
+        StoredPendingRequest();
+        _stock.DividendPayouts[0].PayoutAmount = 0.5;
+
+        var result = await CreateManager().GetDetailsAsync(RequestId, Reviewer, isReviewer: true, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Contains("changed after revision 1", result.Value.RevisionProblems[1]);
+        Assert.Equal(LastStoredDay, result.Value.LastStoredDate);
     }
 
     [Fact]

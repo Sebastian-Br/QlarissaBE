@@ -161,6 +161,33 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
         if (invalid.Count > 0)
             return Result.Fail(invalid.Select(error => $"Security with ID {security.Id} was not updated: {error}"));
 
+        // The security row lock serializes this update with data correction approvals of the same security (see SecurityRowLock).
+        // It joins the caller's transaction if there is one.
+        var ownTransaction = _context.Database.CurrentTransaction is null
+            ? await _context.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+        try
+        {
+            if (!await SecurityRowLock.AcquireAsync(_context, security.Id, cancellationToken))
+            {
+                return Result.Fail($"Security with ID {security.Id} not found.");
+            }
+
+            return await UpdateLockedSecurityAsync(security, ownTransaction, cancellationToken, progress);
+        }
+        finally
+        {
+            if (ownTransaction is not null)
+                await ownTransaction.DisposeAsync();
+        }
+    }
+
+    private async Task<Result> UpdateLockedSecurityAsync(
+        Domain.Securities.Base.PubliclyTradedSecurityBase security,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? ownTransaction,
+        CancellationToken cancellationToken,
+        Application.Updates.OutboxProgress? progress)
+    {
         var dbEntity = await LoadSecurityForUpdateAsync(security.Id, cancellationToken);
         if (dbEntity == null)
         {
@@ -188,6 +215,8 @@ WHERE NOT EXISTS (SELECT 1 FROM [Exchanges] WITH (UPDLOCK, HOLDLOCK) WHERE [Shor
 
             // The only save: the security update and the outbox cursor are committed together, or not at all.
             await _context.SaveChangesAsync(cancellationToken);
+            if (ownTransaction is not null)
+                await ownTransaction.CommitAsync(cancellationToken);
             // Removes all security cache entries (full, total return, basic), as well as cached watchlists that watch this security.
             await cache.RemoveByTagAsync(Tag.Security(security.Id), token: cancellationToken);
             return Result.Ok();

@@ -26,6 +26,17 @@ public sealed class DataCorrectionRequestDetails
     /// </summary>
     public IReadOnlyList<DateOnly>? StoredDataPointDates { get; set; }
 
+    /// <summary>
+    /// The security's last stored day; corrections cannot affect later days. Null if the security is not stored (any more).
+    /// </summary>
+    public DateOnly? LastStoredDate { get; set; }
+
+    /// <summary>
+    /// For a pending request: why a revision cannot be applied to the stored data as it is now (for example because the
+    /// stored data point changed after the revision was made), by revision number. Revisions without a problem are missing.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> RevisionProblems { get; set; } = new Dictionary<int, string>();
+
     /// <summary>What the user the details were created for may do with the request right now.</summary>
     public required DataCorrectionPermissions Permissions { get; set; }
 }

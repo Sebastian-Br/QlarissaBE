@@ -5,16 +5,18 @@ using Qlarissa.Application;
 using Qlarissa.Application.Models;
 using Qlarissa.Application.Repositories;
 using Qlarissa.Infrastructure.DB.Entities.DataCorrections;
+using ZiggyCreatures.Caching.Fusion;
 using DomainCorrections = Qlarissa.Domain.Securities.DataCorrection;
 
 namespace Qlarissa.Infrastructure.DB.Repositories;
 
-public sealed class DataCorrectionRepository(ApplicationDbContext context) : IDataCorrectionRepository
+public sealed class DataCorrectionRepository(ApplicationDbContext context, IFusionCache cache) : IDataCorrectionRepository
 {
     private const int SqlServerUniqueIndexViolation = 2601;
     private const int SqlServerUniqueConstraintViolation = 2627;
 
     private readonly ApplicationDbContext _context = context ?? throw new ArgumentNullException(nameof(context));
+    private readonly IFusionCache _cache = cache ?? throw new ArgumentNullException(nameof(cache));
 
     public async Task<DomainCorrections.SecurityDataCorrectionRequest?> GetAsync(int requestId, CancellationToken cancellationToken)
     {
@@ -46,6 +48,9 @@ public sealed class DataCorrectionRepository(ApplicationDbContext context) : IDa
             entity = _context.SecurityDataCorrectionRequests.Local.FirstOrDefault(stored => stored.Id == request.Id)
                 ?? throw new InvalidOperationException(
                     $"Correction request {request.Id} must be loaded with {nameof(GetAsync)} from this repository before it can be saved.");
+            if (entity.Status == DomainCorrections.CorrectionStatus.Pending && IsApproved(request.Status))
+                throw new InvalidOperationException(
+                    $"An approval must apply the correction in the same transaction; save it with {nameof(SaveApprovalAsync)}.");
         }
 
         var idAssignments = entity.ApplyChangesFrom(request);
@@ -73,6 +78,84 @@ public sealed class DataCorrectionRepository(ApplicationDbContext context) : IDa
             assignId();
         return Result.Ok();
     }
+
+    public async Task<Result> SaveApprovalAsync(
+        DomainCorrections.SecurityDataCorrectionRequest request,
+        Func<Application.DataCorrection.StoredMarketData, Result> applyCorrection,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(applyCorrection);
+        if (!IsApproved(request.Status))
+            throw new ArgumentException("The request must be approved before its approval can be saved.", nameof(request));
+        var entity = _context.SecurityDataCorrectionRequests.Local.FirstOrDefault(stored => stored.Id == request.Id)
+            ?? throw new InvalidOperationException(
+                $"Correction request {request.Id} must be loaded with {nameof(GetAsync)} from this repository before it can be saved.");
+
+        await using (var transaction = await _context.Database.BeginTransactionAsync(cancellationToken))
+        {
+            try
+            {
+                // Taken before the histories are read, so an automatic update of the security cannot change them until this
+                // transaction ends, and a second approval of the same security waits and then sees this one's result.
+                if (!await SecurityRowLock.AcquireAsync(_context, request.SecurityId, cancellationToken))
+                    return Discard(Result.Fail(new NotFoundError($"Security with ID '{request.SecurityId}' not found.")));
+
+                // A concurrent approval of this request has committed by now if it took the lock first; say so clearly instead of
+                // reporting changed data. Other concurrent decisions are caught by the RowVersion check when saving.
+                var currentStatus = await _context.SecurityDataCorrectionRequests
+                    .Where(stored => stored.Id == request.Id)
+                    .Select(stored => stored.Status)
+                    .FirstAsync(cancellationToken);
+                if (currentStatus != DomainCorrections.CorrectionStatus.Pending)
+                    return FailWithConflict();
+
+                var security = await _context.Set<Entities.Base.PubliclyTradedSecurityBase>()
+                    .Include(stored => stored.PriceHistory)
+                    .Include(stored => stored.DividendPayouts)
+                    .Include(stored => stored.Splits)
+                    .AsSplitQuery()
+                    .FirstAsync(stored => stored.Id == request.SecurityId, cancellationToken);
+
+                var storedHistories = StoredHistories.Load(security);
+                var applyResult = applyCorrection(storedHistories.MarketData);
+                if (applyResult.IsFailed)
+                    return Discard(applyResult);
+                storedHistories.WriteBack(_context);
+
+                var idAssignments = entity.ApplyChangesFrom(request);
+                // One save: the corrected histories and the request (checked against its RowVersion), or nothing.
+                await _context.SaveChangesAsync(cancellationToken);
+                await AdvanceActivityAsync(request, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                foreach (var assignId in idAssignments)
+                    assignId();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return FailWithConflict();
+            }
+            catch (DbUpdateException exception) when (IsUniqueKeyViolation(exception))
+            {
+                return FailWithConflict();
+            }
+        }
+
+        // Removes all cache entries of the security (full, total return and basic), so the corrected history is read again.
+        // Watchlists and their previous close are queried live, so they need no invalidation.
+        await _cache.RemoveByTagAsync(Tag.Security(request.SecurityId), token: cancellationToken);
+        return Result.Ok();
+    }
+
+    /// <summary>Discards the loaded and changed rows (the transaction is rolled back when it is disposed) and returns the result.</summary>
+    private Result Discard(Result result)
+    {
+        _context.ChangeTracker.Clear();
+        return result;
+    }
+
+    private static bool IsApproved(DomainCorrections.CorrectionStatus status) =>
+        status == DomainCorrections.CorrectionStatus.Approved || status == DomainCorrections.CorrectionStatus.ApprovedWithChanges;
 
     public async Task<Result> AddMessageAsync(
         DomainCorrections.SecurityDataCorrectionRequest request,

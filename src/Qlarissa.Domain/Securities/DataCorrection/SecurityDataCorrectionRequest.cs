@@ -95,5 +95,8 @@ public abstract class SecurityDataCorrectionRequest<TData> : SecurityDataCorrect
     public override CorrectionRevision<TData>? FindRevision(int revisionNumber) =>
         Revisions.FirstOrDefault(revision => revision.Number == revisionNumber);
 
+    /// <summary>The stored data point the revision was made against; the original for revisions without recorded base data.</summary>
+    public TData? BaseOf(CorrectionRevision<TData> revision) => revision.BaseData ?? Original;
+
     public override IReadOnlyList<CorrectionRevision> RevisionsOfAnyKind => Revisions;
 }

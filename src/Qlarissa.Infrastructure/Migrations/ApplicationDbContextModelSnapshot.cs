@@ -16,7 +16,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224160813_AddSecurityDataCorrectionRequests";
+    public override string LastMigrationId => "20261224200124_AddCorrectionRevisionBaseData";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1444,6 +1444,43 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.DataCorrections.DailyPriceCorrectionRevision", b =>
             {
+                b.OwnsOne("Qlarissa.Infrastructure.DB.Entities.DataCorrections.DailyPriceSnapshot", "BaseData", b1 =>
+                    {
+                        b1.Property<int>("DailyPriceCorrectionRevisionId")
+                            .HasColumnType("int");
+
+                        b1.Property<double>("Average")
+                            .HasColumnType("float")
+                            .HasColumnName("BasePrice_Average");
+
+                        b1.Property<double>("Close")
+                            .HasColumnType("float")
+                            .HasColumnName("BasePrice_Close");
+
+                        b1.Property<DateOnly>("Date")
+                            .HasColumnType("date")
+                            .HasColumnName("BasePrice_Date");
+
+                        b1.Property<double>("High")
+                            .HasColumnType("float")
+                            .HasColumnName("BasePrice_High");
+
+                        b1.Property<double>("Low")
+                            .HasColumnType("float")
+                            .HasColumnName("BasePrice_Low");
+
+                        b1.Property<double>("Open")
+                            .HasColumnType("float")
+                            .HasColumnName("BasePrice_Open");
+
+                        b1.HasKey("DailyPriceCorrectionRevisionId");
+
+                        b1.ToTable("SecurityDataCorrectionRevisions");
+
+                        b1.WithOwner()
+                            .HasForeignKey("DailyPriceCorrectionRevisionId");
+                    });
+
                 b.OwnsOne("Qlarissa.Infrastructure.DB.Entities.DataCorrections.DailyPriceSnapshot", "ProposedData", b1 =>
                     {
                         b1.Property<int>("DailyPriceCorrectionRevisionId")
@@ -1481,11 +1518,34 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                             .HasForeignKey("DailyPriceCorrectionRevisionId");
                     });
 
+                b.Navigation("BaseData");
+
                 b.Navigation("ProposedData");
             });
 
         modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.DataCorrections.DividendPayoutCorrectionRevision", b =>
             {
+                b.OwnsOne("Qlarissa.Infrastructure.DB.Entities.DataCorrections.DividendPayoutSnapshot", "BaseData", b1 =>
+                    {
+                        b1.Property<int>("DividendPayoutCorrectionRevisionId")
+                            .HasColumnType("int");
+
+                        b1.Property<double>("PayoutAmount")
+                            .HasColumnType("float")
+                            .HasColumnName("BasePayout_PayoutAmount");
+
+                        b1.Property<DateOnly>("PayoutDate")
+                            .HasColumnType("date")
+                            .HasColumnName("BasePayout_PayoutDate");
+
+                        b1.HasKey("DividendPayoutCorrectionRevisionId");
+
+                        b1.ToTable("SecurityDataCorrectionRevisions");
+
+                        b1.WithOwner()
+                            .HasForeignKey("DividendPayoutCorrectionRevisionId");
+                    });
+
                 b.OwnsOne("Qlarissa.Infrastructure.DB.Entities.DataCorrections.DividendPayoutSnapshot", "ProposedData", b1 =>
                     {
                         b1.Property<int>("DividendPayoutCorrectionRevisionId")
@@ -1507,11 +1567,34 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                             .HasForeignKey("DividendPayoutCorrectionRevisionId");
                     });
 
+                b.Navigation("BaseData");
+
                 b.Navigation("ProposedData");
             });
 
         modelBuilder.Entity("Qlarissa.Infrastructure.DB.Entities.DataCorrections.SplitCorrectionRevision", b =>
             {
+                b.OwnsOne("Qlarissa.Infrastructure.DB.Entities.DataCorrections.SplitSnapshot", "BaseData", b1 =>
+                    {
+                        b1.Property<int>("SplitCorrectionRevisionId")
+                            .HasColumnType("int");
+
+                        b1.Property<DateOnly>("Date")
+                            .HasColumnType("date")
+                            .HasColumnName("BaseSplit_Date");
+
+                        b1.Property<double>("SplitRatio")
+                            .HasColumnType("float")
+                            .HasColumnName("BaseSplit_SplitRatio");
+
+                        b1.HasKey("SplitCorrectionRevisionId");
+
+                        b1.ToTable("SecurityDataCorrectionRevisions");
+
+                        b1.WithOwner()
+                            .HasForeignKey("SplitCorrectionRevisionId");
+                    });
+
                 b.OwnsOne("Qlarissa.Infrastructure.DB.Entities.DataCorrections.SplitSnapshot", "ProposedData", b1 =>
                     {
                         b1.Property<int>("SplitCorrectionRevisionId")
@@ -1532,6 +1615,8 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                         b1.WithOwner()
                             .HasForeignKey("SplitCorrectionRevisionId");
                     });
+
+                b.Navigation("BaseData");
 
                 b.Navigation("ProposedData");
             });

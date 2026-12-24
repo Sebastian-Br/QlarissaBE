@@ -35,4 +35,13 @@ public sealed class CorrectionRevision<TData> : CorrectionRevision
     /// to a stored data point.
     /// </summary>
     public TData? ProposedData { get; set; }
+
+    /// <summary>
+    /// A copy of the stored data point this revision was made against (the stored data point at the request's data point
+    /// date when the revision was added); null for a request about a missing data point. Revision 1 is based on the
+    /// request's original. A revision can only be approved while the stored data point still equals its base, so a
+    /// revision made after the stored data changed (for example after a new split rescaled the prices) makes a stale
+    /// request approvable again. Null for revisions stored before base data was recorded; they are based on the original.
+    /// </summary>
+    public TData? BaseData { get; set; }
 }

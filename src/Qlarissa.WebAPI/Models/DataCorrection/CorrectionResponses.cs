@@ -147,6 +147,12 @@ public abstract class CorrectionRequestDetail
     /// </summary>
     public IReadOnlyList<DateOnly>? StoredDataPointDates { get; set; }
 
+    /// <summary>
+    /// For a pending request: the security's last stored day. Corrections cannot affect later days (neither the reported nor a
+    /// proposed date); the automatic updates fill them. Null for closed requests.
+    /// </summary>
+    public DateOnly? LastStoredDate { get; set; }
+
     public static CorrectionRequestDetail FromApplicationModel(DataCorrectionRequestDetails details, string currentUserId, int maxMessageLength)
     {
         CorrectionParticipant ParticipantOf(string? userId) =>
@@ -155,9 +161,9 @@ public abstract class CorrectionRequestDetail
         var request = details.Request;
         CorrectionRequestDetail detail = request switch
         {
-            DailyPriceCorrectionRequest dailyPriceRequest => new DailyPriceCorrectionRequestDetail().WithData(dailyPriceRequest, ParticipantOf),
-            DividendPayoutCorrectionRequest payoutRequest => new DividendPayoutCorrectionRequestDetail().WithData(payoutRequest, ParticipantOf),
-            SplitCorrectionRequest splitRequest => new SplitCorrectionRequestDetail().WithData(splitRequest, ParticipantOf),
+            DailyPriceCorrectionRequest dailyPriceRequest => new DailyPriceCorrectionRequestDetail().WithData(dailyPriceRequest, ParticipantOf, details.RevisionProblems),
+            DividendPayoutCorrectionRequest payoutRequest => new DividendPayoutCorrectionRequestDetail().WithData(payoutRequest, ParticipantOf, details.RevisionProblems),
+            SplitCorrectionRequest splitRequest => new SplitCorrectionRequestDetail().WithData(splitRequest, ParticipantOf, details.RevisionProblems),
             _ => throw new NotSupportedException($"Unsupported correction request type: {request.GetType().Name}"),
         };
 
@@ -190,6 +196,7 @@ public abstract class CorrectionRequestDetail
         detail.Permissions = details.Permissions;
         detail.MaxMessageLength = maxMessageLength;
         detail.StoredDataPointDates = details.StoredDataPointDates;
+        detail.LastStoredDate = details.LastStoredDate;
         return detail;
     }
 }
@@ -208,7 +215,9 @@ public abstract class CorrectionRequestDetail<TModel, TData> : CorrectionRequest
     public List<CorrectionRevisionModel<TModel>> Revisions { get; set; } = [];
 
     internal CorrectionRequestDetail<TModel, TData> WithData(
-        SecurityDataCorrectionRequest<TData> request, Func<string?, CorrectionParticipant> participantOf)
+        SecurityDataCorrectionRequest<TData> request,
+        Func<string?, CorrectionParticipant> participantOf,
+        IReadOnlyDictionary<int, string> revisionProblems)
     {
         Original = request.Original is null ? null : TModel.FromDomain(request.Original);
         Revisions = request.Revisions
@@ -221,6 +230,8 @@ public abstract class CorrectionRequestDetail<TModel, TData> : CorrectionRequest
                 CreatedAt = revision.CreatedAt,
                 Operation = revision.Operation,
                 ProposedData = revision.ProposedData is null ? null : TModel.FromDomain(revision.ProposedData),
+                BaseData = request.BaseOf(revision) is TData baseData ? TModel.FromDomain(baseData) : null,
+                Problem = revisionProblems.GetValueOrDefault(revision.Number),
             })
             .ToList();
         return this;
@@ -251,6 +262,19 @@ public sealed class CorrectionRevisionModel<TModel> where TModel : class
 
     /// <summary>The proposed data point; null for a deletion.</summary>
     public TModel? ProposedData { get; set; }
+
+    /// <summary>
+    /// The stored data point the revision was made against (the original for revision 1); null for a missing data point.
+    /// Compare the proposal with this, not with the original: the stored data may have changed in between (for example
+    /// after a split rescaled it).
+    /// </summary>
+    public TModel? BaseData { get; set; }
+
+    /// <summary>
+    /// For a pending request: why this revision cannot be applied to the stored data as it is now (approving it would
+    /// fail); null if it can be applied.
+    /// </summary>
+    public string? Problem { get; set; }
 }
 
 public sealed class CorrectionMessageModel

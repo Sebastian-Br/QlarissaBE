@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Qlarissa.Infrastructure.DB.Entities.Watchlists;
 using Qlarissa.Application.Repositories;
@@ -69,7 +69,7 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
                     Symbol = ws.Security.Symbol,
                     CurrencySymbol = ws.Security.Currency.Symbol,
                     PreviousClosePrice = ws.Security.PriceHistory
-                                            .OrderByDescending(ph => ph.Id) // we can assume ascending order for price history ids of a security by default.
+                                            .OrderByDescending(ph => ph.Date) // by date, not id: a corrected (inserted) missing day gets a newer id than later days.
                                             .Skip(w.TrackedChangeDurationTradingDays - 1)
                                             .Select(ph => ph.Close)
                                             .FirstOrDefault()
@@ -159,7 +159,7 @@ public sealed class WatchlistRepository(ILogger<WatchlistRepository> logger, App
                     Symbol = ws.Security.Symbol,
                     CurrencySymbol = ws.Security.Currency.Symbol,
                     PreviousClosePrice = ws.Security.PriceHistory
-                                            .OrderByDescending(ph => ph.Id) // we can assume ascending order for price history ids of a security by default.
+                                            .OrderByDescending(ph => ph.Date) // by date, not id: a corrected (inserted) missing day gets a newer id than later days.
                                             .Skip(w.TrackedChangeDurationTradingDays - 1)
                                             .Select(ph => ph.Close)
                                             .FirstOrDefault()

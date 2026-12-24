@@ -19,7 +19,8 @@ public interface IDataCorrectionRepository
     /// <summary>
     /// Saves a new request (Id 0) or the changes to a request that was loaded with <see cref="GetAsync"/> from this repository
     /// instance. Generated Ids are written back to the request, its new messages and its new revisions.
-    /// The activity fields are only moved forward, never backwards. Use <see cref="AddMessageAsync"/> for plain messages.
+    /// The activity fields are only moved forward, never backwards. Use <see cref="AddMessageAsync"/> for plain messages and
+    /// <see cref="SaveApprovalAsync"/> for approvals, which must apply the correction in the same transaction.
     /// </summary>
     /// <returns>
     /// A failed result with a <see cref="ConflictError"/> if someone else added a revision, changed the fix candidate or
@@ -27,6 +28,23 @@ public interface IDataCorrectionRepository
     /// Messages posted in the meantime do not cause a conflict.
     /// </returns>
     Task<Result> SaveAsync(SecurityDataCorrectionRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves the approval of a request that was loaded with <see cref="GetAsync"/> from this repository instance and approved
+    /// with DataCorrectionRules.Approve, and applies the correction to the stored market data, in one transaction. The
+    /// transaction takes an update lock on the security row first (automatic updates of the security take the same lock),
+    /// loads the security's stored histories, lets applyCorrection change them, writes the changes back and saves the
+    /// request with its row version check. After the commit, the security's cache entries are removed.
+    /// </summary>
+    /// <returns>
+    /// The failed result of applyCorrection (nothing is changed then); a <see cref="ConflictError"/> if someone else decided
+    /// on or changed the request since it was loaded (for example a second reviewer approved it at the same time), in which
+    /// case nothing is applied; or a <see cref="NotFoundError"/> if the security no longer exists.
+    /// </returns>
+    Task<Result> SaveApprovalAsync(
+        SecurityDataCorrectionRequest request,
+        Func<DataCorrection.StoredMarketData, Result> applyCorrection,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Stores a new message of a pending request and moves the request's activity fields forward to the request's values
